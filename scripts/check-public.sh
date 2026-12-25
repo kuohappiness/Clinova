@@ -24,6 +24,18 @@ report_hits() {
   failed=1
 }
 
+# 印出檔案 $1 裡含有禁用字的行，不分英文大小寫。
+# 不用 grep -iF -f：Git for Windows 內附的 grep 3.0 會當掉。
+find_terms() {
+  awk '
+    NR == FNR { terms[++n] = tolower($0); next }
+    {
+      line = tolower($0)
+      for (i = 1; i <= n; i++) if (index(line, terms[i])) { print; next }
+    }
+  ' "$blocklist" "$1"
+}
+
 # 從 stdin 讀文字，印出含有正確檢查碼的身分證或居留證號的行。
 find_ids() {
   awk '
@@ -67,11 +79,14 @@ check_files() {
   [ -s "$tmp/files" ] || return 0
   tr '\0' '\n' < "$tmp/files" > "$tmp/names"
 
-  grep -iE '(\.(dbf|cdx|fpt|dat|mdb|accdb|sqlite|db|bak|dump|zip|7z|rar|xlsx?|csv|xml|pem|key|pfx|p12)|(^|/)\.env(\.[^/]*)?)$' "$tmp/names" \
-    | grep -vE '(^|/)\.env\.example$' > "$tmp/hit" || true
+  awk '
+    { name = tolower($0) }
+    name ~ /\.(dbf|cdx|fpt|dat|mdb|accdb|sqlite|db|bak|dump|zip|7z|rar|xlsx?|csv|xml|pem|key|pfx|p12)$/ { print; next }
+    name ~ /(^|\/)\.env(\.[^\/]*)?$/ && name !~ /(^|\/)\.env\.example$/
+  ' "$tmp/names" > "$tmp/hit"
   report_hits "這類檔案不能放進公開 repo："
 
-  grep -iF -f "$blocklist" "$tmp/names" > "$tmp/hit" || true
+  find_terms "$tmp/names" > "$tmp/hit"
   report_hits "檔名含有禁用字："
 
   search -niF -f "$blocklist" "$1"
@@ -88,7 +103,7 @@ check_files() {
 
 # $1 是要檢查的文字檔，$2 是說明。
 check_text() {
-  grep -iF -f "$blocklist" "$1" > "$tmp/hit" || true
+  find_terms "$1" > "$tmp/hit"
   report_hits "$2含有禁用字："
   find_ids < "$1" > "$tmp/hit"
   report_hits "$2含有檢查碼正確的身分證或居留證號："
