@@ -1,0 +1,35 @@
+# 本機設定與密鑰
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# 資料檔與匯出檔
+/data/
+*.dbf
+*.cdx
+*.fpt
+*.dat
+*.mdb
+*.accdb
+*.sqlite
+*.db
+*.bak
+*.dump
+*.zip
+*.7z
+*.rar
+*.xls
+*.xlsx
+*.csv
+*.xml
+
+# 作業系統與編輯器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
