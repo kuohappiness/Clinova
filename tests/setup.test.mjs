@@ -3,7 +3,7 @@
 // 執行：node --test tests/setup.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -37,6 +37,14 @@ const write = (path, text) => {
   mkdirSync(dirname(join(work, path)), { recursive: true });
   writeFileSync(join(work, path), text);
 };
+/** 整個資料夾複製過去。不用 cpSync：Windows 的 Node 22 會把目的地路徑裡的中文弄成亂碼，檔案跑到別的資料夾。 */
+const copyDir = (from, to) => {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (entry.isDirectory()) copyDir(join(from, entry.name), join(to, entry.name));
+    else copyFileSync(join(from, entry.name), join(to, entry.name));
+  }
+};
 const READ = '改動\n\nLeak-Read: clean';
 let start;
 
@@ -48,9 +56,7 @@ before(() => {
   ok('config', 'user.email', ['test', 'users.noreply.github.com'].join('@'));
   ok('config', 'core.autocrlf', 'false');
   ok('remote', 'add', 'origin', remote);
-  cpSync(join(REPO, 'scripts'), join(work, 'scripts'), { recursive: true });
-  cpSync(join(REPO, '.githooks'), join(work, '.githooks'), { recursive: true });
-  cpSync(join(REPO, 'tools'), join(work, 'tools'), { recursive: true });
+  for (const dir of ['scripts', '.githooks', 'tools']) copyDir(join(REPO, dir), join(work, dir));
   write('docs/roadmap.md', [
     '# 開發現況', '', '## 現在在哪裡', '', '| 工作 | 狀態 | 下一步 | 等誰 | 入口 |', '|---|---|---|---|---|', '',
     '## 等觸發點', '', '| 工作 | 觸發點 | 入口 |', '|---|---|---|', '',
