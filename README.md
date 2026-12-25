@@ -28,6 +28,8 @@ sh scripts/setup.sh <禁用字清單的路徑>
 - 私密金鑰，以及檢查碼正確的身分證或居留證號
 - 禁用字清單裡的任何詞，包含出現在檔名、分支名稱和 commit 訊息的情況
 
+修改檢查程式後，執行 `sh scripts/check-public.test.sh` 確認它仍然有效。
+
 ## 開發流程
 
 1. 從 `main` 開新分支。
