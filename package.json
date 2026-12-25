@@ -1,0 +1,12 @@
+{
+  "name": "clinova",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=26.13.1 <27"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

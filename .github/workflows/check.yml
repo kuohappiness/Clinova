@@ -1,0 +1,109 @@
+name: Check
+# 只在 push 跑：PR 的檢查就是分支最新一次 push 的結果，同一個 commit 不跑兩次。
+# 被新的 push 取代的 run 照樣跑完、不取消：取消的 run 證明不了是綠的，gate 會把它算成紅燈。
+# main 的保護規則（.github/ruleset-main.json）要求 gate 通過：gate 一定會跑、不能設成只在某些檔改動時才跑，
+# 不然有些 PR 永遠等不到它。之後加 job 時，把它加進 gate 的 needs。
+# 用到的 action 都固定到 commit 的雜湊（後面註明版本）：標籤可以被改指到別的 commit，雜湊不行。
+on: [push]
+
+# 只給讀的權限，不靠 repo 的預設值：CI 不需要寫入 repo，也永遠不放 secret（docs/decisions/D-001.md）。
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    # 判斷這次推送是否只改純文件（docs/**/*.md、AGENTS.md、CLAUDE.md、README.md，皆為一般檔案）。
+    # 任何異常（找不到共同起點、非分支推送、空差異、符號連結、git 出錯）一律失敗閉合回傳 docs_only=false（跑全套）。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: scope
+        run: node tools/ci-scope.mjs --fetch
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+
+  # 文件與 repo 全域檢查（每次推送都跑，不用裝套件）：外流掃描、斷連、狀態板、功能地圖同步、技術債、結案對照。
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node tools/check.mjs
+      - run: node tools/status-board.mjs --check
+      # 功能地圖每列的狀態和管它的規格對得上（docs/workflow.md〈每類文件〉）：規格已合併、地圖忘了改就擋。
+      - run: node tools/feature-map-sync.mjs
+      # 技術債的觸發點看得懂、指向的檔與規格那一段都在，那一段也還沒合併（docs/backlog.md〈技術債〉開頭）。
+      - run: node tools/tech-debt.mjs --check
+      # 已合併、已結案的段，結果檔都有填好的〈對照〉表（docs/workflow.md〈一段做完時〉）。
+      - run: node tools/close-check.mjs --check
+
+  # 檢查工具與 hook 的測試。用 Node 22：雲端映像跑 hook 與 git hook 的就是它。
+  # 開始寫系統程式、有 pnpm-lock.yaml 之後，在這裡加裝套件、型別檢查與各套件的測試（tools/toolchain.mjs 會裝固定版本的 Node 與 pnpm）。
+  check:
+    needs: [scope]
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    # 每個 job 都有時限：被檢查載入的程式卡住時，不用等 GitHub 預設的 6 小時才紅燈。
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: node --test tests/*.test.mjs
+
+  # 整段歷史的外流檢查（D-001）：每個 commit 新增或改到的檔、訊息與作者，先加後刪的也掃得到。
+  # CI 沒有私人字詞清單，只比對格式的規則；私人字詞由 push 前的 pre-push 擋。
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: node tools/leak-scan.mjs --history
+
+  # Windows 的執行機：安裝步驟與 git hook 要在 Git for Windows 上也擋得到。公開的 repo 不收費，不放任何 secret。
+  windows:
+    needs: [scope]
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: node --test tests/setup.test.mjs
+
+  gate:
+    needs: [scope, docs, check, history, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # scope、docs、history 必到且每次都要 success；只有明列的兩個 job（check、windows）在純文件改動時允許 skipped，其餘（含日後新增的 job）一律要 success。
+      - run: |
+          echo "docs_only=$DOCS_ONLY"
+          echo "$NEEDS"
+          node -e "const docsOnly=process.env.DOCS_ONLY==='true';const always=['scope','docs','history'];const skippable=new Set(['check','windows']);const n=JSON.parse(process.env.NEEDS);const missing=always.filter((k)=>!n[k]);const bad=Object.entries(n).filter(([k,j])=>docsOnly&&skippable.has(k)?j.result!=='skipped'&&j.result!=='success':j.result!=='success');if(missing.length||bad.length){console.error('沒通過：'+[...missing.map((k)=>k+'=missing'),...bad.map(([k,j])=>k+'='+j.result)].join('、'));process.exit(1)}"
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DOCS_ONLY: ${{ needs.scope.outputs.docs_only }}

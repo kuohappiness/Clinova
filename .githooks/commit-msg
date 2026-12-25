@@ -1,2 +1,4 @@
 #!/bin/sh
-exec sh scripts/check-public.sh message "$1"
+# commit 訊息、作者、committer 與分支名稱的外流檢查（docs/decisions/D-001.md）。沒通過就修到通過，不用 --no-verify 跳過。
+command -v node > /dev/null 2>&1 || { echo "找不到 Node.js，檢查跑不了，先擋下。裝好 Node.js 22 以上再試（docs/install.md）。" >&2; exit 1; }
+exec node tools/leak-scan.mjs --commit-msg "$1"
