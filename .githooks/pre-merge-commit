@@ -1,0 +1,6 @@
+#!/bin/sh
+# git merge 自己做出 merge commit 時不跑 pre-commit，改跑這支：檢查和 pre-commit 一樣（docs/decisions/D-001.md）。
+# 合併時狀態板的三節衝突：解完跑一次 node tools/status-board.mjs。
+command -v node > /dev/null 2>&1 || { echo "找不到 Node.js，檢查跑不了，先擋下。裝好 Node.js 22 以上再試（docs/install.md）。" >&2; exit 1; }
+node tools/check.mjs --staged || exit 1
+exec node tools/status-board.mjs --check --staged

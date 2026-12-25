@@ -1,3 +1,4 @@
+# 這裡只是讓 git status 不顯示；真正擋下的是 tools/leak-scan.mjs（git add -f 也擋，D-001）。
 # 本機設定與密鑰
 .env
 .env.*
@@ -6,6 +7,23 @@
 *.key
 *.pfx
 *.p12
+
+*.p8
+*.cer
+*.crt
+*.jks
+.npmrc
+.netrc
+.git-credentials
+id_rsa*
+id_ed25519*
+.claude/settings.local.json
+# 只放在自己電腦上的紀錄與清單
+.local/
+
+# 相依套件與打包的輸出
+node_modules/
+dist/
 
 # 資料檔與匯出檔
 /data/

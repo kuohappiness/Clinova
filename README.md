@@ -14,24 +14,27 @@
 
 ## 開始開發
 
-需要 Git。取得程式後先執行一次：
+需要 Git 與 Node.js 22 以上。取得程式後先執行一次：
 
 ```sh
 sh scripts/setup.sh <禁用字清單的路徑>
 ```
 
-這會啟用 commit 和 push 前的自動檢查。禁用字清單是純文字檔，一行一個詞，存放在 repo 之外；設定時會複製到 `.git/` 裡，不會被上傳。
-
-檢查會擋下以下內容：
+這會啟用 commit 和 push 前的自動檢查，細節見[安裝步驟](docs/install.md)。檢查會擋下：
 
 - 資料庫檔、試算表、壓縮檔、XML 匯出檔、憑證與 `.env`
-- 私密金鑰，以及檢查碼正確的身分證或居留證號
+- 金鑰、email、本機路徑、伺服器位址，以及檢查碼正確的身分證或居留證號
 - 禁用字清單裡的任何詞，包含出現在檔名、分支名稱和 commit 訊息的情況
 
-修改檢查程式後，執行 `sh scripts/check-public.test.sh` 確認它仍然有效。
+修改檢查程式後，執行 `node --test tests/*.test.mjs` 確認它仍然有效。
 
-## 開發流程
+## 文件
 
-1. 從 `main` 開新分支。
-2. 完成後開 PR，確認後合併回 `main`。
-3. 本機資料夾只跟著 `main` 更新。
+| 想知道什麼 | 看哪裡 |
+|---|---|
+| AI 與人都要守的規則 | [AGENTS.md](AGENTS.md) |
+| 現在做到哪 | [docs/roadmap.md](docs/roadmap.md) |
+| 規劃了哪些功能 | [docs/feature-map.md](docs/feature-map.md) |
+| 一件事怎麼從點子做到完成 | [docs/workflow.md](docs/workflow.md) |
+| AI 怎麼分工、換手、審查與合併 | [docs/plans/ai-collab.md](docs/plans/ai-collab.md) |
+| 為什麼這樣定 | [docs/decisions/](docs/decisions/README.md) |
