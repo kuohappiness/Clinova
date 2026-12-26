@@ -56,7 +56,7 @@
 
 ## Gemini 雲端的外層腳本
 
-Gemini 可以寫低風險的工作（[現在到哪一步](../plans/ai-collab.md#現在到哪一步)、[D-005](../decisions/D-005.md)）。2026-12-27 在私人的測試倉庫實測同一版程式：新對話一開始就「在用」，提交、推送、PR 文字與改 GitHub 設定共 30 項都符合預期；那次用的是明文的假清單，雜湊過的清單在它的雲端還沒試（待驗證，[設定步驟](../install.md#讓-gemini-的雲端能寫)第 6 步會試）。
+Gemini 可以寫低風險的工作（[現在到哪一步](../plans/ai-collab.md#現在到哪一步)、[D-005](../decisions/D-005.md)）。2026-12-27 在私人的測試倉庫實測同一版程式：新對話一開始就「在用」，提交、推送、PR 文字與改 GitHub 設定共 30 項都符合預期；那次用的是明文的假清單，雜湊過的清單同一天照[設定步驟](../install.md#讓-gemini-的雲端能寫)試過，清單裡的字在提交時擋下。
 
 Gemini 的雲端不執行 hook 設定檔，git hook 又看不到 `--no-verify`、force push 與 `gh`，所以在它的家目錄裝小腳本 `git`、`gh`、`curl`、`wget`，放在 PATH 最前面：先檢查，過了才叫真的那一支。程式在 `tools/cloud-guard/`，`.agents/environment.json` 讓新對話自動安裝。
 
