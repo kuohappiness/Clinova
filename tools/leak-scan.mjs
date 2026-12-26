@@ -28,7 +28,7 @@ const WORDS_ENV_FILE = '.local/private-words.env';
 const RULES = {
   'private-key': { soft: false, what: '看起來是私鑰或憑證', fix: '拿掉；憑證與私鑰只放在使用者的電腦' },
   vendor: { soft: false, what: '看起來是金鑰', fix: '拿掉這一行的金鑰，改從環境變數讀；已經推上去的金鑰要到服務商那裡作廢、換新的' },
-  'tw-id': { soft: false, what: '看起來是身分證字號（通過檢查碼）', fix: '拿掉；測試用的號碼改用不合檢查碼的假號碼，在執行時才組出來' },
+  'tw-id': { soft: false, what: '看起來是身分證字號（通過檢查碼）', fix: '拿掉；測試用的號碼改用不合檢查碼的假號碼，在執行時才組出來；只是代碼剛好湊成號碼的，在中間加連字號；審查留言的連結改用 #discussion_r 那一種' },
   email: { soft: false, what: '有 email', fix: '拿掉，或換成 …@example.com；commit 作者用 noreply 的信箱' },
   'private-word': { soft: false, what: '有私人字詞清單裡的字', fix: '拿掉那個字（清單是 scripts/setup.sh 放進 git 資料夾的那一份、使用者電腦的 .local/private-words.txt 或雲端環境變數，這裡不印出那個字）' },
   'words-key': { soft: false, what: '有私人字詞清單的值', fix: '拿掉；環境變數的值不寫進任何檔案或訊息' },
@@ -56,8 +56,8 @@ const VENDOR = [
 /** PEM 的開頭：私鑰、憑證、PGP 的金鑰。憑證的主旨欄可能就是身分證字號，公鑰憑證也擋。 */
 const PEM = /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|CERTIFICATE|PKCS7|PGP (?:PRIVATE|PUBLIC) KEY BLOCK)[A-Z0-9 ]*-----/;
 
-/** 身分證與新式居留證：字母、1 2 8 9 其中一個、8 位數字，再看檢查碼。 */
-const TW_ID = /(?<![A-Za-z0-9])[A-Za-z][1289]\d{8}(?![A-Za-z0-9])/g;
+/** 身分證與新式居留證：字母、1 2 8 9 其中一個、8 位數字，再看檢查碼。前後緊貼英數字也算：沒有分隔的資料會黏在一起。 */
+const TW_ID = /[A-Za-z][1289]\d{8}/g;
 /** 字母對應的兩位數 10～35，依序排。 */
 const ID_LETTERS = 'ABCDEFGHJKLMNPQRSTUVXYWZIO';
 function validTwId(id) {
@@ -66,6 +66,21 @@ function validTwId(id) {
   const digits = [Math.floor(code / 10), code % 10, ...[...id.slice(1)].map(Number)];
   const weights = [1, 9, 8, 7, 6, 5, 4, 3, 2, 1, 1];
   return digits.reduce((sum, digit, at) => sum + digit * weights[at], 0) % 10 === 0;
+}
+/** 小寫十六進位的雜湊：MD5、SHA-1（commit 的編號）、SHA-256、SHA-384、SHA-512 的長度。 */
+const HASH = /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/;
+/**
+ * 一般的長字串裡剛好湊得出一個號碼（檢查碼十個就有一個會合）。只認這三種，其他的照擋：
+ * 0x 開頭、比一個號碼長的十六進位數的那個 x；GitHub 審查留言連結（#discussion_r…、/files#r…）的 r；整段是雜湊。
+ */
+function insideOrdinaryToken(line, at) {
+  // 只看前後各 128 個字：雜湊最長就這麼長，很長的一行也不會越掃越慢。
+  const before = line.slice(Math.max(0, at - 128), at);
+  if (line[at] === 'x' && /(?<![A-Za-z0-9])0$/.test(before) && /[0-9a-f]/.test(line[at + 10] ?? '')) return true;
+  if (line[at] === 'r' && /(?:#discussion_|\/files#)$/.test(before)) return true;
+  const token = /[A-Za-z0-9]*$/.exec(before)[0] + /^[A-Za-z0-9]*/.exec(line.slice(at, at + 129))[0];
+  // 雜湊的字母約占三分之一；不到六分之一的，是好幾筆幾乎都是數字的資料黏在一起。
+  return HASH.test(token) && token.replace(/\d/g, '').length * 6 >= token.length;
 }
 
 const EMAIL = /(?<![\w.%+-])([\w.%+-]+)@((?:[a-z0-9-]+\.)+([a-z]{2,}))(?![\w-])/gi;
@@ -328,7 +343,7 @@ function scanLine(line, { path, words }) {
   const hit = (rule, index) => hits.push({ rule, col: index + 1 });
   if (PEM.test(line)) hit('private-key', line.search(PEM));
   for (const re of VENDOR) if (re.test(line)) hit('vendor', line.search(re));
-  for (const match of line.matchAll(TW_ID)) if (validTwId(match[0])) hit('tw-id', match.index);
+  for (const match of line.matchAll(TW_ID)) if (validTwId(match[0]) && !insideOrdinaryToken(line, match.index)) hit('tw-id', match.index);
   for (const match of line.matchAll(EMAIL)) {
     // 最後一段是副檔名時拿掉再看一次：「帳號@信箱網域.md」是帶 email 的檔名，icon@2x.png 不是 email。
     const domain = FILE_TLD.has(match[3].toLowerCase()) ? match[2].replace(/\.[^.]+$/, '') : match[2];
