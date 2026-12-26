@@ -188,6 +188,7 @@ describe('裝好之後：commit', () => {
     blocked(board, /檔名裡有私人字詞/);
     assert.doesNotMatch(`${board.stdout}${board.stderr}`, /secretco/i);
   });
+  test('擋下：身分證號緊貼在其他字元中間', () => blocked(commitFile('a.md', `X${validId}0750101`), FOUND));
   test('擋下：作者或 committer 的 noreply 信箱有禁用字', () => {
     const bad = ['secretco', 'users.noreply.github.com'].join('@');
     for (const name of ['GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL']) {
@@ -199,7 +200,6 @@ describe('裝好之後：commit', () => {
     ['一般的內容', 'a.md', '沒有問題'],
     ['.env.example', '.env.example', 'ok'],
     ['檢查碼錯誤的身分證號', 'a.md', `號碼 ${invalidId}。`],
-    ['較長代碼裡的片段', 'a.md', `X${validId}`],
   ]) test(`放行：${name}`, () => {
     const result = commitFile(path, text);
     assert.equal(result.status, 0, result.stderr);
