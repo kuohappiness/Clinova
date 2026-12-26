@@ -87,13 +87,13 @@ export function segmentProgress(text) {
   return kinds.length ? { done: kinds.filter((kind) => kind !== 'ongoing').length, total: kinds.length } : null;
 }
 
-/** 說明欄（或入口欄）開頭的連結，連到 docs/tasks/、docs/plans/ 第一層的入口時，回傳 { file, anchor }；不是就回傳 null。 */
-export function governingLink(cell) {
+/** 說明欄（或入口欄）開頭的連結，連到 docs/tasks/、docs/plans/ 第一層的入口時，回傳 { file, anchor }；不是就回傳 null。from：這一格寫在哪個檔。 */
+export function governingLink(cell, from = FEATURE_MAP) {
   const target = /^\[[^\]]*\]\(<?([^()\s<>]+)>?\)/.exec(cell.trim())?.[1];
   if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('/')) return null;
   const hash = target.indexOf('#');
   const [path, anchor] = hash === -1 ? [target, ''] : [target.slice(0, hash), target.slice(hash + 1)];
-  const file = posix.normalize(posix.join(posix.dirname(FEATURE_MAP), path));
+  const file = posix.normalize(posix.join(posix.dirname(from), path));
   if (!file.endsWith('.md') || posix.basename(file) === 'README.md' || !SOURCES.includes(posix.dirname(file))) return null;
   let decoded = anchor;
   try { decoded = decodeURIComponent(anchor); } catch { /* 不是合法的百分比編碼就照原樣比 */ }

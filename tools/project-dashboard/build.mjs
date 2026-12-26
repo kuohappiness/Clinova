@@ -1,13 +1,14 @@
-// 進度儀表板：從功能地圖（docs/feature-map.md）產生一頁靜態網頁，看得到全部的功能、狀態、里程碑與進度（docs/decisions/D-002.md）。
+// 進度儀表板：從計畫書（docs/plans/master-plan.md）與功能地圖（docs/feature-map.md）產生一頁靜態網頁，看得到每個階段的任務、
+// 全部的功能、狀態與進度（docs/decisions/D-002.md、D-006.md）。沒有計畫書時只列功能。
 // 用法：node tools/project-dashboard/build.mjs [--source <md>] [--out <資料夾>] [--repo-url <網址>] [--check] [--live]
 //   --source    功能地圖，預設 docs/feature-map.md（相對於 repo 根目錄）
 //   --out       網頁寫到這個資料夾的 index.html，預設 dist/project-dashboard
 //   --repo-url  說明欄的相對連結改連到這裡（例如 https://github.com/<owner>/<repo>/blob/main）；
 //               沒給時用 CI 的 GITHUB_SERVER_URL、GITHUB_REPOSITORY；都沒有就只顯示連結文字。
 //               刻意不讀 git remote：本機或雲端的 remote 網址可能帶著帳號或代理的位址，不能進公開的網頁。
-//   --check     只檢查功能地圖的格式，不寫檔；有問題 exit 1
+//   --check     只檢查功能地圖與計畫書的格式，不寫檔；有問題 exit 1
 //   --live      多一節「進行中的 PR 與待辦」：開著的 PR 與到期的技術債（要連 GitHub，給 Pages 用）
-// 讀功能地圖用 tools/feature-map.mjs；「正在做的工作」用 tools/status-board.mjs 讀入口的狀態行；--live 用和開場摘要
+// 讀功能地圖用 tools/feature-map.mjs，讀計畫書用 tools/master-plan.mjs；「正在做的工作」用 tools/status-board.mjs 讀入口的狀態行；--live 用和開場摘要
 // 同一組收集函式（tools/in-flight.mjs、tools/tech-debt.mjs）。只用 Node 內建的模組，Node 20 以上。
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { COUNTED, STATUSES, parseFeatureMap } from '../feature-map.mjs';
 import { collectPulls } from '../in-flight.mjs';
 import { scanText } from '../leak-scan.mjs';
+import { PLAN, parsePlan } from '../master-plan.mjs';
 import { SOURCES, parseEntry, rebaseLinks } from '../status-board.mjs';
 import { dueRows, readerAt } from '../tech-debt.mjs';
 
@@ -96,9 +98,12 @@ export const LONG_NOTE = 120;
 const PREVIEW = 50;
 const plainText = (text) => text.replace(/\[([^\]]+)\]\([^()\s]+\)/g, '$1').replace(/[`*]/g, '');
 
+/** 功能地圖的階段編號是 S0、S1…（要以英文字母開頭）；網頁寫「階段 0」。 */
+const stageLabel = (id) => id.replace(/^S(?=\d+$)/, '階段 ');
+
 function featureItem(feature, group, options) {
   const progress = feature.progress ? `<span class="steps">${feature.progress.done}/${feature.progress.total}</span>` : '';
-  const milestone = feature.milestone ? `<span class="ms">${escapeHtml(feature.milestone)}</span>` : '';
+  const milestone = feature.milestone ? `<span class="ms">${escapeHtml(stageLabel(feature.milestone))}</span>` : '';
   const plain = [...plainText(feature.note)];
   const note = !feature.note ? ''
     : plain.length > LONG_NOTE ? `<details class="note-more"><summary><span class="preview">${escapeHtml(plain.slice(0, PREVIEW).join(''))}…（展開）</span><span class="less">收起</span></summary><div class="note">${inline(feature.note, options)}</div></details>`
@@ -107,16 +112,25 @@ function featureItem(feature, group, options) {
   return `<li class="feature" data-status="${STATUS_CLASS[feature.status] ?? 'todo'}"><div class="row"><span class="chip ${STATUS_CLASS[feature.status] ?? 'todo'}">${escapeHtml(feature.status)}</span><span class="name">${escapeHtml(feature.name)}</span>${progress}${milestone}${where}</div>${note}</li>`;
 }
 
-/**
- * 一串功能：沒完成的直接列出；已完成的收進「已完成 N 項」，點了才展開（篩選「已完成」時自動展開）。
- * items：[{ feature, group }]，group 是要標在旁邊的群組名稱（同一群組裡的列表給空字串）。
- */
-function featureList(items, options) {
-  const render = (list) => `<ul>${list.map(({ feature, group }) => featureItem(feature, group, options)).join('')}</ul>`;
-  const open = items.filter(({ feature }) => feature.status !== '已完成');
-  const done = items.filter(({ feature }) => feature.status === '已完成');
+/** 計畫書裡的文字：相對連結從計畫書的資料夾算，不是功能地圖的。 */
+const planInline = (text, { repoUrl }) => inline(text, { repoUrl, sourceDir: posix.dirname(PLAN) });
+
+/** 計畫書的一項任務。 */
+function taskItem(task, options) {
+  const basis = task.basis ? `<div class="note">依據：${planInline(task.basis, options)}</div>` : '';
+  return `<li class="feature"><div class="row"><span class="chip ${STATUS_CLASS[task.status]}">${escapeHtml(task.status)}</span><span class="steps">${escapeHtml(task.id)}</span><span class="name">${escapeHtml(task.name)}</span><span class="group-tag">${escapeHtml(task.who)}</span></div><div class="note">${planInline(task.goal, options)}</div>${basis}</li>`;
+}
+
+/** 一串項目：沒完成的直接列出；已完成的收進「已完成 N 項」，點了才展開（篩選「已完成」時自動展開）。items：[{ status, html }]。 */
+function foldDone(items) {
+  const render = (list) => `<ul>${list.map(({ html }) => html).join('')}</ul>`;
+  const open = items.filter(({ status }) => status !== '已完成');
+  const done = items.filter(({ status }) => status === '已完成');
   return `${open.length ? render(open) : ''}${done.length ? `<details class="done-list"><summary>已完成 ${done.length} 項</summary>${render(done)}</details>` : ''}`;
 }
+
+/** 一串功能。items：[{ feature, group }]，group 是要標在旁邊的群組名稱（同一群組裡的列表給空字串）。 */
+const featureList = (items, options) => foldDone(items.map(({ feature, group }) => ({ status: feature.status, html: featureItem(feature, group, options) })));
 
 const STYLE = `
 :root{--bg:#f7f7f5;--card:#fff;--text:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;--accent:#2f6fde;--done:#1f8a4c;--doing:#2f6fde;--todo:#8a8a8f;--idea:#a05ad6;--hold:#b4781e;--barbg:#e6e6e3}
@@ -128,7 +142,7 @@ h1{font-size:26px;margin:0 0 4px}
 h2{font-size:19px;margin:36px 0 12px}
 .meta{color:var(--muted);font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
-.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin-top:16px}
 .big{font-size:30px;font-weight:650;font-variant-numeric:tabular-nums}
 .label{color:var(--muted);font-size:13px}
 .bar{display:block;width:100%;height:8px;margin:8px 0 2px}
@@ -194,32 +208,45 @@ const SCRIPT = `
 const hash = (text) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
 
 /**
- * 整頁 HTML。map：parseFeatureMap 的結果；work：正在做的工作（{ title, status, next, who }，可以是空的）；
+ * 整頁 HTML。map：parseFeatureMap 的結果；stages：parsePlan 的階段（可以是空的，那時里程碑只列功能）；work：正在做的工作（{ title, status, next, who }，可以是空的）；
  * builtAt：產生的時間（ISO 字串）；commit：產生自哪個 commit（可以是空的）。
  */
-export function renderPage(map, { work = [], live = null, builtAt = '', commit = '', repoUrl = '', sourceDir = '' } = {}) {
+export function renderPage(map, { stages = [], work = [], live = null, builtAt = '', commit = '', repoUrl = '', sourceDir = '' } = {}) {
   const options = { repoUrl, sourceDir };
   const all = map.groups.flatMap((group) => group.features.map((feature) => ({ feature, group: group.name })));
   const overall = progressOf(all.map(({ feature }) => feature));
   const counts = Object.fromEntries(STATUSES.map((status) => [status, all.filter(({ feature }) => feature.status === status).length]));
 
+  // 擱置的任務不算；現在的階段是第一個還沒過關的。
+  const tasks = progressOf(stages.flatMap((stage) => stage.tasks));
+  const current = stages.find((stage) => stage.status !== '已結案');
+  const planCard = stages.length
+    ? `<div class="card"><div class="label">整個計畫</div><div class="big">${tasks.done} / ${tasks.counted}</div><div class="label">項任務完成</div><div class="label">${current ? `現在在階段 ${current.number}：${escapeHtml(current.name)}` : '全部過關'}</div></div>\n`
+    : '';
   const summary = `<section class="summary">
-<div class="card"><div class="label">全部功能</div><div class="big">${overall.done} / ${all.length}</div><div class="label">項完成</div><div class="label">${overall.counted ? `已談定的 ${overall.counted} 項做到 ${percentText(overall.percent)}` : '還沒有談定的功能'}</div></div>
+${planCard}<div class="card"><div class="label">全部功能</div><div class="big">${overall.done} / ${all.length}</div><div class="label">項完成</div><div class="label">${overall.counted ? `已談定的 ${overall.counted} 項做到 ${percentText(overall.percent)}` : '還沒有談定的功能'}</div></div>
 ${STATUSES.map((status) => `<div class="card"><div class="label"><span class="chip ${STATUS_CLASS[status]}">${status}</span></div><div class="big">${counts[status]}</div></div>`).join('\n')}
 </section>`;
 
   const milestoneCards = map.milestones.map((milestone) => {
     const items = all.filter(({ feature }) => feature.milestone === milestone.id);
-    const progress = progressOf(items.map(({ feature }) => feature));
+    const stage = stages.find(({ id }) => id === milestone.id);
+    const features = progressOf(items.map(({ feature }) => feature));
+    // 有計畫書時，階段的進度看任務；功能另外收著。
+    const progress = stage ? progressOf(stage.tasks) : features;
+    const taskList = stage
+      ? `<details${milestone.status === '進行中' ? ' open' : ''}><summary>${progress.counted} 項任務，完成 ${progress.done} 項</summary>${foldDone(stage.tasks.map((task) => ({ status: task.status, html: taskItem(task, options) })))}</details>`
+      : '';
+    const pass = stage?.passed ? `<p class="goal">過關：${planInline(stage.passed, options)}</p>` : '';
     const link = milestone.link ? `<div class="note">${inline(milestone.link, options)}</div>` : '';
     const list = items.length
-      ? `<details${milestone.status === '進行中' ? ' open' : ''}><summary>${items.length} 項功能，完成 ${progress.done} 項</summary>${featureList(items, options)}</details>`
-      : '<p class="goal">還沒有排進來的功能</p>';
-    return `<article class="card"><div class="ms-head"><span class="ms-id">${escapeHtml(milestone.id)}</span><span class="ms-name">${escapeHtml(milestone.name)}</span><span class="chip ${STATUS_CLASS[milestone.status]}">${escapeHtml(milestone.status)}</span><span class="ms-pct">${percentText(progress.percent)}</span></div>${bar(progress.percent)}<p class="goal">完成的樣子：${inline(milestone.goal, options)}</p>${link}${list}</article>`;
+      ? `<details${milestone.status === '進行中' && !stage ? ' open' : ''}><summary>${items.length} 項功能，完成 ${features.done} 項</summary>${featureList(items, options)}</details>`
+      : stage ? '' : '<p class="goal">還沒有排進來的功能</p>';
+    return `<article class="card"><div class="ms-head"><span class="ms-id">${escapeHtml(stageLabel(milestone.id))}</span><span class="ms-name">${escapeHtml(milestone.name)}</span><span class="chip ${STATUS_CLASS[milestone.status]}">${escapeHtml(milestone.status)}</span><span class="ms-pct">${percentText(progress.percent)}</span></div>${bar(progress.percent)}<p class="goal">${stage ? '過關條件' : '完成的樣子'}：${inline(milestone.goal, options)}</p>${pass}${stage ? '' : link}${taskList}${list}</article>`;
   }).join('\n');
   const unscheduled = all.filter(({ feature }) => !feature.milestone);
   const later = unscheduled.length
-    ? `<article class="card"><div class="ms-head"><span class="ms-name">還沒排進里程碑</span></div><details><summary>${unscheduled.length} 項</summary>${featureList(unscheduled, options)}</details></article>`
+    ? `<article class="card"><div class="ms-head"><span class="ms-name">還沒排進階段的功能</span></div><details><summary>${unscheduled.length} 項</summary>${featureList(unscheduled, options)}</details></article>`
     : '';
 
   const groupCards = map.groups.map((group) => {
@@ -252,17 +279,17 @@ ${STATUSES.map((status) => `<div class="card"><div class="label"><span class="ch
 <body>
 <main>
 <h1>${escapeHtml(map.title)}：進度儀表板</h1>
-<div class="meta">進度由功能的狀態算出：已完成算 1，進行中算「完成的步數 / 全部的步數」（沒寫步數算 0），未開始算 0；構想與擱置不算。</div>
+<div class="meta">${stages.length ? '階段的進度是做完的任務 / 全部的任務，擱置的不算。功能的進度' : '進度由功能的狀態算出'}：已完成算 1，進行中算「完成的步數 / 全部的步數」（沒寫步數算 0），未開始算 0；構想與擱置不算。</div>
 ${summary}
+<h2>階段進度</h2>
+<div class="milestones">
+${milestoneCards}
+${later}
+</div>
 <h2>功能地圖</h2>
 ${filters}
 <div class="groups" id="map">
 ${groupCards}
-</div>
-<h2>路線圖</h2>
-<div class="milestones">
-${milestoneCards}
-${later}
 </div>
 ${workSection}
 ${liveSection}
@@ -406,6 +433,15 @@ export function main(args, root, env = process.env) {
     console.error(`${source} 有 ${map.problems.length} 個格式問題：\n${map.problems.join('\n')}`);
     return 1;
   }
+  let stages = [];
+  if (existsSync(join(root, PLAN))) {
+    const plan = parsePlan(readFileSync(join(root, PLAN), 'utf8'));
+    if (plan.problems.length) {
+      console.error(`${PLAN} 有 ${plan.problems.length} 個格式問題：\n${plan.problems.join('\n')}`);
+      return 1;
+    }
+    stages = plan.stages;
+  }
   if (args.includes('--check')) return 0;
 
   const fromEnv = repoUrl === undefined && Boolean(env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY);
@@ -424,6 +460,7 @@ export function main(args, root, env = process.env) {
   const now = new Date();
   const live = args.includes('--live') ? liveState(root, taipeiTime(now.toISOString()).slice(0, 10)) : null;
   const html = renderPage(map, {
+    stages,
     work,
     live,
     builtAt: now.toISOString().replace(/\.\d+Z$/, 'Z'),

@@ -14,9 +14,10 @@
   - 私人字詞清單的來源：git 資料夾裡的 `blocklist.txt`、電腦上的 `.local/private-words.txt`、環境變數 `LEAK_SCAN_WORDS`（用 `tools/private-words.html` 產生），找到的全部合起來比對。`blocklist.txt` 的字不分大小寫，前後接著別的字也算；環境變數那份看不到原文，5 個字以上的英文字才這樣算，更短的要獨立成字。擋下的訊息只寫檔名與行號，不印那個字；檔名本身有那個字時改印物件編號。
 - `node tools/status-board.mjs`：從入口的狀態行產生 `docs/roadmap.md`；`--check` 對不上就擋。
 - `node tools/feature-map-sync.mjs`：功能地圖每列的狀態和管它的規格對不上就擋。
-- `node tools/project-dashboard/build.mjs`：從功能地圖產生進度儀表板，寫到 `dist/project-dashboard/`；`--live` 多列出開著的 PR 與到期的技術債（[D-002](../decisions/D-002.md)）。
+- `node tools/plan-sync.mjs`：從規格的狀態算出計畫書每個任務與階段的狀態，再產生功能地圖的〈里程碑〉；`--check` 對不上、規格或談定的功能沒排進計畫就擋（[D-006](../decisions/D-006.md)）。
+- `node tools/project-dashboard/build.mjs`：從計畫書與功能地圖產生進度儀表板，寫到 `dist/project-dashboard/`；`--live` 多列出開著的 PR 與到期的技術債（[D-002](../decisions/D-002.md)）。
 - `node tools/tech-debt.mjs`、`node tools/close-check.mjs`：見 [workflow.md〈一段做完時〉](../workflow.md#一段做完時)。
-- `node tools/handoff.mjs`：CI 的 `handoff` 查 PR 說明的四塊有沒有空欄；只印欄名，不印說明的內容。
+- `node tools/handoff.mjs`：CI 的 `handoff` 查 PR 說明的四塊有沒有空欄，計畫編號在不在計畫書裡；只印欄名，不印說明的內容。
 - `node tools/relay.mjs [PR 編號]`：印接力卡。只讀；印出前過外流偵測器，有發現就整張不印。
 - `node tools/in-flight.mjs`：開場摘要（[workflow.md〈開工前先看〉](../workflow.md#開工前先看)）。
 - `node tools/toolchain.mjs install node pnpm`：照 `tools/toolchain.json` 寫死的 SHA-256 核對再裝；雲端開場與 CI 的 `app` 都用它。

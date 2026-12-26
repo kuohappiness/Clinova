@@ -2,12 +2,12 @@
 // 執行：node --test tests/*.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { PACKAGE_MAX, check, fieldLine, goalLine, parse, parsePackages, plainLine } from '../tools/handoff.mjs';
+import { PACKAGE_MAX, check, fieldLine, goalLine, parse, parsePackages, plainLine, planProblem } from '../tools/handoff.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const TOOL = join(REPO, 'tools', 'handoff.mjs');
@@ -19,19 +19,20 @@ const pack = (number, extra = {}) => {
   const fields = { 目標: '做甲', 要讀: 'a.mjs', 驗收: 'node --test 全過', 風險: '一般', 負責: 'Claude', ...extra };
   return [`第 ${number} 步｜名稱 ${number}`, ...Object.entries(fields).filter(([, value]) => value !== undefined).map(([name, value]) => `${name}：${value}`)].join('\n');
 };
+const TASKS = new Set(['0-1', '2-3', '2-10']);
 /** 把範本填好。overrides：{ '欄名': 值, packages: 〈工作包〉的內容 }。 */
-const filled = ({ packages = '—', ...fields } = {}) => TEMPLATE.replace(/<!--[\s\S]*?-->\n?/g, '').split('\n').map((line) => {
+const filled = ({ packages = '—', ...given } = {}, fields = { 計畫編號: '0-1', ...given }) => TEMPLATE.replace(/<!--[\s\S]*?-->\n?/g, '').split('\n').map((line) => {
   if (line === '-') return packages;
   const field = /^- ([^：]+)：$/.exec(line);
   return field ? `- ${field[1]}：${fields[field[1].replace(/（.*?）/g, '')] ?? `寫了${field[1]}`}` : line;
 }).join('\n');
-const errors = (body, options) => check(body, TEMPLATE, options);
+const errors = (body, options) => check(body, TEMPLATE, { tasks: TASKS, ...options });
 
 describe('handoff：範本與欄位', () => {
   test('範本是四塊，原封不動送出會被擋（每個空欄各一條）', () => {
     assert.deepEqual([...parse(TEMPLATE).keys()], ['目的與不做的範圍', '工作包', '驗收', '請審查者看什麼']);
     const problems = errors(TEMPLATE);
-    assert.equal(problems.length, 7, problems.join('\n'));
+    assert.equal(problems.length, 8, problems.join('\n'));
     assert.ok(problems.includes('〈驗收〉的「怎樣算做完」是空的'));
     assert.ok(problems.includes('〈工作包〉是空的：用不到寫「—」'));
   });
@@ -42,9 +43,21 @@ describe('handoff：範本與欄位', () => {
     assert.deepEqual(errors(filled().replace('## 驗收', '## 3. **驗收**')), []);
   });
 
-  test('小改動：目的、怎樣算做完、讀稿各一句，其他寫「—」', () => {
-    const body = '## 目的與不做的範圍\n- 目的：修錯字\n- 不做、延後的：—\n## 工作包\n—\n## 驗收\n- 怎樣算做完：檢查全綠\n- 這份說明的讀稿：沒有發現\n## 請審查者看什麼\n- 要看：—\n- 已審：—\n';
+  test('小改動：目的、計畫編號、怎樣算做完、讀稿各一句，其他寫「—」', () => {
+    const body = '## 目的與不做的範圍\n- 目的：修錯字\n- 計畫編號：不在計畫：修錯字\n- 不做、延後的：—\n## 工作包\n—\n## 驗收\n- 怎樣算做完：檢查全綠\n- 這份說明的讀稿：沒有發現\n## 請審查者看什麼\n- 要看：—\n- 已審：—\n';
     assert.deepEqual(errors(body), []);
+  });
+
+  test('計畫編號：對得上計畫書，或寫明不在計畫的原因；草稿也查；不印說明的內容', () => {
+    for (const good of ['0-1', '2-3、2-10', '`2-3`, 0-1', '**2-3** 0-1', '2-3（先做掛號）', '不在計畫：修錯字', '不在計畫:更新套件']) assert.equal(planProblem(good, TASKS), null, good);
+    for (const bad of ['2-3 掛號', '階段 2', '2', '2-3-1', '２-３', '（2-3）', '計畫外：修錯字', '不在計畫的 2-3', '1234-1']) assert.match(planProblem(bad, TASKS), /^看不懂/, bad);
+    for (const none of ['不在計畫', '不在計畫：', '不在計畫：—', '不在計畫：無。']) assert.match(planProblem(none, TASKS), /沒寫原因/, none);
+    assert.match(planProblem('0-1、2-4、9-9', TASKS), /^有 2 個不在 docs\/plans\/master-plan\.md 裡/);
+    for (const draft of [true, false]) assert.deepEqual(errors(filled({ 計畫編號: '7-7' }), { draft }).length, 1);
+    assert.deepEqual(errors(filled({ 計畫編號: '' })), ['〈目的與不做的範圍〉的「計畫編號」是空的']);
+    assert.deepEqual(errors(filled().replace(/- 計畫編號.*\n/, '')), ['〈目的與不做的範圍〉的「計畫編號」是空的'], '還沒改寫法的舊 PR');
+    assert.match(check(filled(), TEMPLATE).join('\n'), /有 1 個不在/, '沒給計畫書時不放行');
+    assert.ok(!errors(filled({ 計畫編號: '秘密內容' })).join('\n').includes('秘密內容'));
   });
 
   test('空的說明：叫他照範本寫', () => {
@@ -59,7 +72,7 @@ describe('handoff：範本與欄位', () => {
   });
 
   test('目的、怎樣算做完、讀稿只寫「沒有」的各種寫法：擋下；其他欄可以', () => {
-    for (const name of ['目的', '怎樣算做完', '這份說明的讀稿']) {
+    for (const name of ['目的', '計畫編號', '怎樣算做完', '這份說明的讀稿']) {
       for (const none of ['—', '—。', '無。', 'TODO', 'none', 'tbd', '待補', '.', '\u200b—', '&nbsp;']) {
         const problems = errors(filled({ [name]: none }));
         assert.equal(problems.length, 1, `${name}：${JSON.stringify(none)}`);
@@ -216,6 +229,7 @@ describe('handoff：CI 的進入點', () => {
     assert.equal(run({ pull_request: { body: draftBody, draft: true } }).status, 0);
     assert.equal(run({ pull_request: { body: draftBody, draft: false } }).status, 1);
     assert.equal(run({ pull_request: { body: null } }).status, 1);
+    assert.equal(run({ pull_request: { body: filled({ 計畫編號: '99-1' }), draft: true } }).status, 1);
   });
 
   test('不是 pull_request 事件：exit 2', () => assert.equal(run({ push: {} }).status, 2));
@@ -246,6 +260,21 @@ describe('handoff：workflow 與規則集', () => {
     assert.doesNotMatch(code, /\$\{\{[^}]*github\.event/);
     assert.match(code, /persist-credentials: false/);
     assert.match(code, /run: node tools\/handoff\.mjs --event "\$GITHUB_EVENT_PATH"/);
+  });
+
+  test('只取出 workflow 列的那幾個檔，檢查就跑得起來；計畫書不在時不放行', () => {
+    const files = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(code)[1].trim().split(/\s+/);
+    const root = join(temp, 'sparse');
+    for (const file of files) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), readFileSync(join(REPO, file)));
+    }
+    const event = join(root, 'event.json');
+    writeFileSync(event, JSON.stringify({ pull_request: { body: filled(), draft: false } }));
+    const run = () => spawnSync(process.execPath, [join(root, 'tools', 'handoff.mjs'), '--event', event], { encoding: 'utf8' });
+    assert.equal(run().status, 0, run().stderr);
+    rmSync(join(root, 'docs', 'plans', 'master-plan.md'));
+    assert.equal(run().status, 2);
   });
 
   test('action 固定到 commit 的雜湊', () => {
