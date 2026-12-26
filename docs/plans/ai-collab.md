@@ -4,7 +4,7 @@
 
 來自：使用者 2026-12-26 提出。
 
-→ [D-001](../decisions/D-001.md)（2026-12-26）、[D-005](../decisions/D-005.md)、[D-007](../decisions/D-007.md)（2026-12-27）
+→ [D-001](../decisions/D-001.md)（2026-12-26）、[D-005](../decisions/D-005.md)、[D-007](../decisions/D-007.md)、[D-008](../decisions/D-008.md)（2026-12-27）
 
 一句話：工作切成可以單獨測試的小包，每做完一包就把進度存上 GitHub；任何一個對話或任何一家 AI 停下來，另一個讀一張短卡片就能接手。
 
@@ -35,6 +35,7 @@
 | 一般程式，沒碰到[高風險範圍](../agents/quality.md#高風險範圍) | 沒參與的新代理審一輪；有嚴重問題就修好，再審第 2 輪 | 沒有 P0、P1 而且檢查全綠就自動合併；第 2 輪還有就問使用者 |
 | 規則檔、核心規格、高風險、檢查工具、hook、自動流程、AI 的技能檔 | 沒參與的新代理審，最多兩輪 | 一定先問使用者 |
 
+- **分段的大功能**：由監督串核對過才合併，做那一段的子串不合併、不開自動合併（[workflow.md〈分段的大功能怎麼分串〉](../workflow.md#分段的大功能怎麼分串)）。
 - 拿不準屬於哪一類時，算高風險。一個 PR 有好幾類時，照最嚴的那一類。
 - 自動合併用 GitHub 的 auto-merge：打開之後，等必過的檢查全綠，GitHub 才合併。`main` 的保護規則 2026-12-26 已匯入；規則被拿掉或停用時不用自動合併，一律先問使用者（[安裝步驟](../install.md)）。
 
@@ -223,6 +224,7 @@ Codex 或 Gemini 的剩餘額度低於 30% 時，先停掉那一家的工作（�
 | 檢查工具、自動流程、AI 的技能檔 | `tools/`、`scripts/`、`tests/`、`.githooks/`、`.claude/`、`.agents/`、`.github/` |
 | 合併的實際做法 | [quality.md〈送審與合併〉](../agents/quality.md#送審與合併) |
 | 防外流讀稿 | [`leak-read` skill](../../.claude/skills/leak-read/SKILL.md) |
+| 分段的大功能 | [workflow.md〈分段的大功能怎麼分串〉](../workflow.md#分段的大功能怎麼分串)：監督串就是主要大腦 |
 | 開場指令 | `node tools/in-flight.mjs` |
 | 接力卡 | `node tools/relay.mjs [PR 編號]` |
 | 進度、讀稿結果的解析 | `tools/commit-progress.mjs`；PR 說明的四塊是 `tools/handoff.mjs` |
