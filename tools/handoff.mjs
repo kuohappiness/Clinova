@@ -4,10 +4,11 @@
 // 用法：
 //   node tools/handoff.mjs --event <事件 JSON 的路徑>   CI 用（.github/workflows/handoff.yml）：讀 pull_request 事件裡的說明與是不是草稿
 //   node tools/handoff.mjs <說明的檔案> [--draft]        自己先查一次
-// 有空欄就 exit 1。只印欄位的名稱，不印 PR 說明的內容：說明是外人寫得到的，印進 log 可能變成 GitHub 的指令。
+// 有空欄，或〈目的與不做的範圍〉的「計畫編號」對不上計畫書（docs/plans/master-plan.md），就 exit 1。只印欄位的名稱，不印 PR 說明的內容：說明是外人寫得到的，印進 log 可能變成 GitHub 的指令。
 // tools/in-flight.mjs 與 tools/relay.mjs（接力卡）用這裡的解析。只用 Node 內建的模組，Node 20 以上直接跑。
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PLAN, TASK_ID, parsePlan } from './master-plan.mjs';
 
 export const TEMPLATE = '.github/pull_request_template.md';
 export const GOAL = '目的與不做的範圍';
@@ -15,7 +16,9 @@ export const PACKAGES = '工作包';
 export const ACCEPTANCE = '驗收';
 export const REVIEW = '請審查者看什麼';
 /** 寫「—」不算填的欄：小改動也要寫。 */
-const REAL = new Set(['目的', '怎樣算做完', '這份說明的讀稿']);
+const REAL = new Set(['目的', '計畫編號', '怎樣算做完', '這份說明的讀稿']);
+/** 對照計畫書（docs/plans/master-plan.md）的欄：寫任務的編號，或「不在計畫：原因」。 */
+const PLAN_FIELD = '計畫編號';
 /** 草稿只查開 PR 時就寫得出來的兩塊；〈工作包〉寫了什麼的話，草稿也查寫法（接力卡靠它）。 */
 const DRAFT_SECTIONS = new Set([GOAL, ACCEPTANCE]);
 /** 一包一定要有的欄位（ai-collab.md〈4. 工作包與接力卡〉的例子）。 */
@@ -137,9 +140,24 @@ export function parsePackages(sections) {
 const filled = (value, real) => Boolean(value) && !(real && isNone(value));
 
 /**
- * 檢查說明。template：範本的內容；draft：是不是草稿 PR。回傳問題清單（只有欄名，不含說明的內容），空的代表通過。
+ * 「計畫編號」的值 → 問題（只有欄名與個數，不含說明的內容），對得上回傳 null。tasks：計畫書裡全部的編號。
+ * 寫法：「2-3」、「2-3、2-4」，後面可以用括號補充；不屬於任何任務的寫「不在計畫：原因」。
  */
-export function check(body, template, { draft = false } = {}) {
+export function planProblem(value, tasks) {
+  const text = value.replace(/[*_`]/g, '').trim();
+  const outside = /^不在計畫(?:[：:]\s*(.*))?$/.exec(text);
+  if (outside) return isNone(outside[1] ?? '') ? '寫了「不在計畫」卻沒寫原因：寫成「不在計畫：原因」' : null;
+  const ids = text.replace(/[（(][^）)]*[）)]/g, '').split(/[、,，;；\s]+/).filter(Boolean);
+  if (!ids.length || ids.some((id) => !TASK_ID.test(id))) return '看不懂：寫編號（例如「2-3」或「2-3、2-4」），不屬於任何任務的寫「不在計畫：原因」';
+  const unknown = ids.filter((id) => !tasks.has(id)).length;
+  return unknown ? `有 ${unknown} 個不在 ${PLAN} 裡：更正編號，或先把任務加進計畫書` : null;
+}
+
+/**
+ * 檢查說明。template：範本的內容；draft：是不是草稿 PR；tasks：計畫書裡全部的編號（Set）。
+ * 回傳問題清單（只有欄名，不含說明的內容），空的代表通過。
+ */
+export function check(body, template, { draft = false, tasks = new Set() } = {}) {
   if (!String(body ?? '').trim()) return [`PR 說明是空的：照 ${TEMPLATE} 的四塊寫`];
   const got = parse(body);
   const problems = [];
@@ -157,6 +175,9 @@ export function check(body, template, { draft = false } = {}) {
       const values = have.items.filter((item) => item.label === label).map((item) => item.value);
       if (!values.some((value) => filled(value, REAL.has(label)))) {
         problems.push(`${name}的「${label}」${values.some(Boolean) ? '只寫了「—」，這欄要寫實際的內容' : '是空的'}`);
+      } else if (label === PLAN_FIELD) {
+        const wrong = planProblem(values.filter(Boolean).join('、'), tasks);
+        if (wrong) problems.push(`${name}的「${label}」${wrong}`);
       }
     }
     if (!labels.length && !have.items.some((item) => item.value)) problems.push(`${name}是空的：用不到寫「—」`);
@@ -205,7 +226,15 @@ export function main(args) {
     return 2;
   }
   const template = readFileSync(new URL(`../${TEMPLATE}`, import.meta.url), 'utf8');
-  const problems = check(body, template, { draft });
+  let tasks;
+  try {
+    const { stages } = parsePlan(readFileSync(new URL(`../${PLAN}`, import.meta.url), 'utf8'));
+    tasks = new Set(stages.flatMap((stage) => stage.tasks.map((task) => task.id)));
+  } catch (error) {
+    console.error(`讀不到計畫書：${error.message}`);
+    return 2;
+  }
+  const problems = check(body, template, { draft, tasks });
   const scope = draft ? `草稿只查〈${[...DRAFT_SECTIONS].join('〉〈')}〉與工作包的寫法，改成可以審時四塊都查` : '四塊都查';
   if (!problems.length) {
     console.log(`PR 說明寫好了（${scope}）`);

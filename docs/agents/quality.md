@@ -47,7 +47,7 @@
 |---|---|
 | 每次提交、推送 | git hook 自動跑 `node tools/check.mjs`、`node tools/status-board.mjs --check` 與資訊外流的檢查。清單找不找得到用 `node tools/leak-scan.mjs --words-status` 看 |
 | 推送前的那次提交、寫 PR 文字前 | `leak-read` skill；沒有發現才在提交訊息最後寫 `Leak-Read: clean` |
-| 改了文件的狀態、技術債或規格的進度 | `node tools/feature-map-sync.mjs`、`node tools/tech-debt.mjs --check`、`node tools/close-check.mjs --check` |
+| 改了文件的狀態、計畫書、技術債或規格的進度 | 先跑 `node tools/plan-sync.mjs` 更新計畫書與里程碑，再跑 `node tools/feature-map-sync.mjs`、`node tools/tech-debt.mjs --check`、`node tools/close-check.mjs --check` |
 | 改了 `tools/`、`scripts/`、`.githooks/`、`.claude/hooks/`、`.github/` | 先讀 [hooks-and-tools.md](hooks-and-tools.md)；`node --test tests/*.test.mjs` |
 | 改了 `apps/`、`modules/`、`packages/` 或套件 | `pnpm typecheck`、`pnpm boundary`（模組界線）、`pnpm test`；動到畫面、主程式或啟動方式再跑 `pnpm e2e`。要先裝好[系統程式的工具](../install.md#系統程式的工具) |
 
@@ -100,4 +100,4 @@
 
 ## 里程碑
 
-定義與順序寫在[功能地圖〈里程碑〉](../feature-map.md#里程碑)。里程碑完成時照 code-quality 的 `milestone.md` 做回顧與安全檢查，另外帶著清單掃一次整段歷史：先 `node tools/leak-scan.mjs --words-status` 確認找得到清單，再跑 `node tools/leak-scan.mjs --history`。
+里程碑就是[計畫書](../plans/master-plan.md)的階段，過關條件寫在那裡。階段的任務都做完、請使用者同意過關之前，照 code-quality 的 `milestone.md` 做回顧與安全檢查，另外帶著清單掃一次整段歷史：先 `node tools/leak-scan.mjs --words-status` 確認找得到清單，再跑 `node tools/leak-scan.mjs --history`。

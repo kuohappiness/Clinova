@@ -102,8 +102,8 @@ export function render(entries) {
   };
 }
 
-/** 把 roadmap 裡這三節（二級標題）的內容換掉；少了哪一節就報錯。 */
-export function replaceSections(roadmap, sections) {
+/** 把 roadmap（或 file 指的那一份）裡這幾節（二級標題）的內容換掉；少了哪一節就報錯。 */
+export function replaceSections(roadmap, sections, file = ROADMAP) {
   const lines = roadmap.split('\n');
   const out = [];
   const missing = new Set(Object.keys(sections));
@@ -117,8 +117,9 @@ export function replaceSections(roadmap, sections) {
     out.push(lines[i], '', ...sections[name], '');
     while (i + 1 < lines.length && !/^#{1,2} /.test(lines[i + 1])) i++;
   }
-  if (missing.size) throw new Error(`${ROADMAP} 少了 ${[...missing].map((name) => `〈${name}〉`).join('、')}：加上這幾個二級標題`);
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n*$/, '\n');
+  if (missing.size) throw new Error(`${file} 少了 ${[...missing].map((name) => `〈${name}〉`).join('、')}：加上這幾個二級標題`);
+  // 別的節照原樣留著，只整理檔尾的換行。
+  return out.join('\n').replace(/\n*$/, '\n');
 }
 
 /** 工作樹的檔：list(dir) 列出資料夾第一層的檔名，read(path) 讀檔（讀不到時是 undefined）。 */

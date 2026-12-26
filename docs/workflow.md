@@ -16,7 +16,7 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 分支 → 草稿 PR → 檢查綠燈 → 審查 → 合併
  ▼
 入口的狀態行改成已合併或已結案，跑 node tools/status-board.mjs
-功能地圖那一列的狀態一起改；規格的結果檔寫〈對照〉
+計畫書跑 node tools/plan-sync.mjs；功能地圖那一列的狀態一起改；規格的結果檔寫〈對照〉
 ```
 
 - 可以跳站：小事談定後直接做，不必寫成決定。
@@ -65,7 +65,8 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 |---|---|---|---|
 | `docs/roadmap.md` | 狀態板：〈現在在哪裡〉〈等觸發點〉〈已完成〉三節，由 `node tools/status-board.mjs` 從入口的狀態行產生，不手改 | 開工時在 `docs/tasks/` 或 `docs/plans/` 寫入口，再跑工具 | 做完改入口的狀態行、跑工具 |
 | `docs/tasks/`、`docs/plans/` 的入口 | 見 [tasks/README.md](tasks/README.md) | 規格寫超過一段、要交給另一個 session，或一個主題要談好幾輪 | 狀態行改成結束的值；檔不刪 |
-| `docs/feature-map.md` | 功能地圖：全部的功能、狀態、排進哪個里程碑；[進度儀表板](https://kuohappiness.github.io/Clinova/)由它產生（[D-002](decisions/D-002.md)） | 談定一個功能或里程碑時加一列 | 不結束；功能開工、做完時在同一個 PR 改那一列 |
+| `docs/plans/master-plan.md` | 計畫書：從現在到完工的階段、任務與過關條件；寫法見它的[〈怎麼改這份計畫〉](plans/master-plan.md#怎麼改這份計畫)。[進度儀表板](https://kuohappiness.github.io/Clinova/)由它和功能地圖產生（[D-006](decisions/D-006.md)） | 多一項或少一項要做的工作時；開 PR 之前就要有編號 | 全部過關才結束；任務不刪，不做的寫「擱置」 |
+| `docs/feature-map.md` | 功能地圖：全部的功能、狀態、排進哪個階段；〈里程碑〉由 `node tools/plan-sync.mjs` 從計畫書產生，不手改 | 談定一個功能時加一列 | 不結束；功能開工、做完時在同一個 PR 改那一列 |
 | `docs/backlog.md` | 〈待處理〉放點子、實機問題、技術債、已知的限制；〈已轉出〉放已經往下走的項目 | 有新點子、發現問題、測試延後時 | 往下走時搬到〈已轉出〉；技術債、實機問題處理完刪掉那一列 |
 | `docs/decisions/` | 見 [decisions/README.md](decisions/README.md) | 使用者明確同意，又是〈什麼才寫成決定〉那幾類 | 不刪；被取代時在新的那條寫明 |
 | `docs/references/` | 見 [references/README.md](references/README.md) | 找到之後會用到的公開資料 | 不刪；重新查證時改日期與內容 |
@@ -109,6 +110,7 @@ PR 是交接的管道：計畫寫在 PR 說明，進度跟著每次提交，接�
 
 - **開工就開草稿 PR**：第一個 commit 推上分支就開，不等寫完。寫完、檢查綠燈再改成可以審。
 - **PR 說明只寫計畫**，照[範本](../.github/pull_request_template.md)的四塊：目的與不做的範圍、工作包、驗收、請審查者看什麼。小改動的〈工作包〉寫「—」，其他各一句。
+- **寫計畫編號**：這個 PR 做的是[計畫書](plans/master-plan.md)的哪一項。計畫裡沒有的工作先加進計畫書；不屬於任何任務的小改動寫「不在計畫：原因」。編號不存在，`handoff` 就紅燈。
 - **進度寫在提交訊息**：有工作包的分支，每做完一包就提交，最後寫 `Step:`、`Next:`（[寫法](plans/ai-collab.md#4-工作包與接力卡)）。
 - **接手**：`node tools/relay.mjs <PR 編號>` 印一張接力卡。它說「停」或「沒有印接力卡」時照它說的處理，不要自己猜。
 - **空欄擋合併**：CI 的 `handoff` 檢查讀 PR 說明，草稿查目的、驗收與工作包的寫法，改成可以審時四塊都查。送出前可以先查：`node tools/handoff.mjs <檔案>`（草稿加 `--draft`）。

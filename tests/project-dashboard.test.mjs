@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseFeatureMap } from '../tools/feature-map.mjs';
+import { parsePlan } from '../tools/master-plan.mjs';
 import { featureValue, inline, liveFrom, liveState, main, progressOf, renderLive, renderPage } from '../tools/project-dashboard/build.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
@@ -45,6 +46,8 @@ const SAMPLE = `# 範例專案
 | 先不做 | 擱置 | — | — | |
 `;
 
+/** 一份計畫書：階段 0 的任務是 rows，階段 1 還沒開始。 */
+const planText = (rows, { name = '準備', gate = '都好了', passed = '—', status = '實作中' } = {}) => `# 計畫\n\n## 階段 0 ${name}\n\n狀態：${status}\n\n- 過關條件：${gate}\n- 過關：${passed}\n\n| 編號 | 任務 | 誰做 | 怎樣算完成 | 狀態 | 依據 |\n|---|---|---|---|---|---|\n${rows.join('\n')}\n\n## 階段 1 之後\n\n狀態：規劃中\n\n- 過關條件：看得到\n- 過關：—\n\n| 編號 | 任務 | 誰做 | 怎樣算完成 | 狀態 | 依據 |\n|---|---|---|---|---|---|\n| 1-1 | 後面 | AI | 好了 | 未開始 | — |\n`;
 const withRows = (rows) => `# 專案\n\n## 里程碑\n\n| 編號 | 里程碑 | 完成的樣子 | 狀態 | 入口 |\n|---|---|---|---|---|\n| M1 | 一 | 結果 | 進行中 | — |\n\n## 群組\n\n| 功能 | 狀態 | 里程碑 | 進度 | 說明 |\n|---|---|---|---|---|\n${rows.join('\n')}\n`;
 
 test('進度：已完成 1、進行中照步數（沒寫算 0）、未開始 0；構想與擱置不算；整數算、無條件捨去', () => {
@@ -96,7 +99,10 @@ test('網頁的每個欄位塞注入字串：只有白名單的標籤與屬性�
     assert.deepEqual(map.problems, [], bad);
     for (const repoUrl of ['', 'https://github.com/o/r/blob/main']) {
       const work = [{ title: bad, status: bad, next: bad, who: bad }];
-      const html = renderPage(map, { work, builtAt: bad, commit: bad, repoUrl, sourceDir: 'docs' });
+      const plan = parsePlan(planText([`| 0-1 | ${t} | ${t} | ${t} | 進行中 | ${t} |`, `| 0-2 | ${t} | ${t} | ${t} | 已完成 | ${t} |`], { name: t.trim(), gate: t }));
+      assert.deepEqual(plan.problems, [], bad);
+      const stages = plan.stages.map((stage, index) => (index ? stage : { ...stage, id: 'M1', passed: bad }));
+      const html = renderPage(map, { stages, work, builtAt: bad, commit: bad, repoUrl, sourceDir: 'docs' });
       const body = html.replace(/<style>[\s\S]*?<\/style>/, '<style></style>').replace(/<script>[\s\S]*?<\/script>/, '<script></script>');
       for (const tag of body.match(/<[^>]*>/g)) {
         const name = /^<\/?([!a-zA-Z][\w-]*)/.exec(tag)?.[1]?.toLowerCase();
@@ -129,6 +135,25 @@ test('網頁：CSP 整串、noindex、不送 referrer、不載入外部的檔、
   assert.match(html, /<div class="big">1 \/ 6<\/div><div class="label">項完成<\/div>.*已談定的 4 項做到 31%/);
   assert.match(html, /產生於 2026-12-01 08:00（台北）/);
   assert.match(renderPage(parseFeatureMap(withRows(['| 甲 | 構想 | — | — | |']))), /0 \/ 1<\/div>.*還沒有談定的功能/);
+});
+
+test('階段進度：看任務不看功能，擱置的不算；完成的收起來；寫出現在在哪個階段；依據的連結從計畫書的資料夾算', () => {
+  const map = parseFeatureMap('# 專案\n\n## 里程碑\n\n| 編號 | 里程碑 | 完成的樣子 | 狀態 | 入口 |\n|---|---|---|---|---|\n| S0 | 準備 | 都好了 | 進行中 | [階段 0](plans/master-plan.md) |\n| S1 | 之後 | 看得到 | 未開始 | — |\n\n## 群組\n\n| 功能 | 狀態 | 里程碑 | 進度 | 說明 |\n|---|---|---|---|---|\n| 甲 | 未開始 | S0 | — | — |\n| 乙 | 構想 | — | — | — |\n');
+  assert.deepEqual(map.problems, []);
+  const rows = ['| 0-1 | 第一件 | AI | 看得到 | 已完成 | 試過 |', '| 0-2 | 第二件 | 使用者 | 說好 | 進行中 | [規格](../tasks/a.md) |', '| 0-3 | 第三件 | AI | 好了 | 未開始 | — |', '| 0-4 | 不做的 | AI | 好了 | 擱置 | 不需要 |'];
+  const { stages } = parsePlan(planText(rows));
+  const html = renderPage(map, { stages, repoUrl: 'https://github.com/o/r/blob/main', sourceDir: 'docs' });
+  // 0-4 擱置不算：階段 0 是 1/3 = 33%，整個計畫多了 1-1，是 1/4。
+  assert.match(html, /整個計畫<\/div><div class="big">1 \/ 4<\/div>.*現在在階段 0：準備/);
+  assert.match(html, /階段 0<\/span><span class="ms-name">準備<\/span>.*?<span class="ms-pct">33%</);
+  assert.match(html, /<details open><summary>3 項任務，完成 1 項<\/summary>.*<summary>已完成 1 項<\/summary>.*第一件/);
+  assert.match(html, /<details><summary>1 項任務，完成 0 項<\/summary>/, '還沒開始的階段先收起來');
+  assert.match(html, /<details><summary>1 項功能，完成 0 項<\/summary>/);
+  assert.match(html, /依據：<a href="https:\/\/github\.com\/o\/r\/blob\/main\/docs\/tasks\/a\.md">規格<\/a>/);
+  assert.ok(html.indexOf('階段進度') < html.indexOf('功能地圖'));
+  const over = parsePlan(planText(rows.slice(0, 1), { status: '已結案', passed: '2030-01-02 使用者同意（[決定](../decisions/D-009.md)）' })).stages;
+  assert.match(renderPage(map, { stages: over, repoUrl: 'https://github.com/o/r/blob/main', sourceDir: 'docs' }), /現在在階段 1：之後.*?過關：2030-01-02 使用者同意（<a href="https:\/\/github\.com\/o\/r\/blob\/main\/docs\/decisions\/D-009\.md">決定<\/a>）/s);
+  assert.doesNotMatch(renderPage(map), /整個計畫/, '沒有計畫書時只列功能');
 });
 
 test('main：--check 只檢查；產生的網頁不含工作樹路徑；不收帶帳號的網址；不讀 git remote', () => {
@@ -174,6 +199,14 @@ test('main：--check 只檢查；產生的網頁不含工作樹路徑；不收�
     assert.match(absolute, /href="https:\/\/github\.com\/o\/r\/blob\/main\/docs\/tasks\/a\.md"/);
     assert.equal(main(['--source', './docs/feature-map.md', '--out', 'dot', '--repo-url', 'https://github.com/o/r/blob/main'], root, quiet), 0);
     assert.match(readFileSync(join(root, 'dot', 'index.html'), 'utf8'), /href="https:\/\/github\.com\/o\/r\/blob\/main\/docs\/tasks\/a\.md"/);
+    // 計畫書：有就讀，格式不對時不產生。
+    mkdirSync(join(root, 'docs', 'plans'));
+    writeFileSync(join(root, 'docs', 'plans', 'master-plan.md'), planText(['| 0-1 | 第一件 | AI | 看得到 | 未開始 | — |']));
+    assert.equal(main(['--out', 'planned'], root, quiet), 0);
+    assert.match(readFileSync(join(root, 'planned', 'index.html'), 'utf8'), /整個計畫/);
+    writeFileSync(join(root, 'docs', 'plans', 'master-plan.md'), planText(['| 0-2 | 第一件 | AI | 看得到 | 未開始 | — |']));
+    assert.equal(main(['--check'], root, quiet), 1);
+    rmSync(join(root, 'docs', 'plans'), { recursive: true });
     writeFileSync(join(root, 'docs', 'feature-map.md'), withRows(['| 甲 | 不知道 | — | — | |']));
     assert.equal(main(['--check'], root, quiet), 1);
     assert.equal(main(['--source', 'docs/none.md', '--check'], root, quiet), 1);

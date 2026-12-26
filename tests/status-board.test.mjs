@@ -176,6 +176,7 @@ test('CI 與 git hook 的守護：scope、docs、check、history 都在；action
   assert.match(jobs.scope, /^ {10}fetch-depth: 0$/m);
   assert.match(jobs.docs, /^ {6}- run: node tools\/check\.mjs$/m);
   assert.match(jobs.docs, /^ {6}- run: node tools\/status-board\.mjs --check$/m);
+  assert.match(jobs.docs, /^ {6}- run: node tools\/plan-sync\.mjs --check$/m);
   assert.match(jobs.docs, /^ {6}- run: node tools\/feature-map-sync\.mjs$/m);
   assert.match(jobs.docs, /^ {6}- run: node tools\/project-dashboard\/build\.mjs --out "\$RUNNER_TEMP\/project-dashboard"$/m);
   assert.match(jobs.docs, /^ {6}- run: node tools\/tech-debt\.mjs --check$/m);

@@ -1,5 +1,6 @@
 // 讀功能地圖（docs/feature-map.md）：一份 Markdown 裡的里程碑表與各群組的功能表，讀成資料並檢查格式。
-// tools/feature-map-sync.mjs、tools/in-flight.mjs 與 tools/project-dashboard/build.mjs 用它；只用 Node 內建的功能，Node 20 以上。
+// tools/feature-map-sync.mjs、tools/plan-sync.mjs 與 tools/project-dashboard/build.mjs 用它；只用 Node 內建的功能，Node 20 以上。
+// 〈里程碑〉的表由 tools/plan-sync.mjs 從計畫書（docs/plans/master-plan.md）產生，這裡只讀。
 
 export const STATUSES = ['已完成', '進行中', '未開始', '構想', '擱置'];
 export const MILESTONE_STATUSES = ['已完成', '進行中', '未開始'];
@@ -10,8 +11,8 @@ const MILESTONE_COLUMNS = ['編號', '里程碑', '完成的樣子', '狀態', '
 const FEATURE_COLUMNS = ['功能', '狀態', '里程碑', '進度', '說明'];
 const NONE = '—';
 
-/** 一列表格拆成儲存格；`\|` 是儲存格裡的直線。 */
-function splitRow(line) {
+/** 一列表格拆成儲存格；`\|` 是儲存格裡的直線。tools/master-plan.mjs 也用。 */
+export function splitRow(line) {
   const body = line.trim().replace(/^\|/, '').replace(/\|$/, '');
   const cells = [];
   let current = '';
@@ -28,8 +29,8 @@ function splitRow(line) {
   return cells;
 }
 
-const isRow = (line) => line.trim().startsWith('|');
-const isDivider = (cells) => cells.every((cell) => /^:?-+:?$/.test(cell));
+export const isRow = (line) => line.trim().startsWith('|');
+export const isDivider = (cells) => cells.every((cell) => /^:?-+:?$/.test(cell));
 
 /**
  * 讀功能地圖：{ title, milestones, groups, problems }。

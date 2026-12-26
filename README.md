@@ -35,8 +35,9 @@ sh scripts/setup.sh <禁用字清單的路徑>
 | 想知道什麼 | 看哪裡 |
 |---|---|
 | AI 與人都要守的規則 | [AGENTS.md](AGENTS.md) |
-| 現在做到哪 | [docs/roadmap.md](docs/roadmap.md) |
-| 每個功能做到哪 | [進度儀表板](https://kuohappiness.github.io/Clinova/)，由 [docs/feature-map.md](docs/feature-map.md) 產生 |
+| 從現在到完工的全部階段與任務 | [docs/plans/master-plan.md](docs/plans/master-plan.md) |
+| 每個階段與功能做到哪 | [進度儀表板](https://kuohappiness.github.io/Clinova/)，由計畫書與 [docs/feature-map.md](docs/feature-map.md) 產生 |
+| 正在做的工作 | [docs/roadmap.md](docs/roadmap.md) |
 | 一件事怎麼從點子做到完成 | [docs/workflow.md](docs/workflow.md) |
 | AI 怎麼分工、換手、審查與合併 | [docs/plans/ai-collab.md](docs/plans/ai-collab.md) |
 | 為什麼這樣定 | [docs/decisions/](docs/decisions/README.md) |

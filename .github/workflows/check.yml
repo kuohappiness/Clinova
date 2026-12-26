@@ -39,6 +39,8 @@ jobs:
           persist-credentials: false
       - run: node tools/check.mjs
       - run: node tools/status-board.mjs --check
+      # 計畫書每個任務的狀態和規格對得上，每份規格與談定的功能都排進了階段（docs/plans/master-plan.md〈怎麼改這份計畫〉）。
+      - run: node tools/plan-sync.mjs --check
       # 功能地圖每列的狀態和管它的規格對得上（docs/workflow.md〈每類文件〉）：規格已合併、地圖忘了改就擋。
       - run: node tools/feature-map-sync.mjs
       # 進度儀表板真的產生一次：壞了在分支上就知道，不等合併後發佈失敗（.github/workflows/pages.yml）。

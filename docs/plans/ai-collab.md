@@ -12,6 +12,8 @@
 
 ## 現在到哪一步
 
+狀態：實作中｜剩下用一件實際的工作驗證
+
 **寫在〈通用流程〉不等於已經生效。** 現在生效的是：
 
 - **審查都由 Claude 做**，一律開一個沒參與實作、沒有歷史的新代理（模型見[〈模型對照表〉](#模型對照表)）；Claude 寫的，PR 的「已審」寫明「同一家審的」。[第 2 節](#2-分工)分給 Codex 的工作、[第 5 節](#5-換手)的「Gemini 暫代主要大腦」，都還沒開始。
@@ -224,7 +226,7 @@ Codex 或 Gemini 的剩餘額度低於 30% 時，先停掉那一家的工作（�
 | 開場指令 | `node tools/in-flight.mjs` |
 | 接力卡 | `node tools/relay.mjs [PR 編號]` |
 | 進度、讀稿結果的解析 | `tools/commit-progress.mjs`；PR 說明的四塊是 `tools/handoff.mjs` |
-| 收尾要過的檢查 | `node tools/status-board.mjs --check`、`node tools/feature-map-sync.mjs`、`node tools/tech-debt.mjs --check`、`node tools/close-check.mjs --check` |
+| 收尾要過的檢查 | `node tools/status-board.mjs --check`、`node tools/plan-sync.mjs --check`、`node tools/feature-map-sync.mjs`、`node tools/tech-debt.mjs --check`、`node tools/close-check.mjs --check` |
 | 各家雲端的攔截做到哪 | [hooks-and-tools.md](../agents/hooks-and-tools.md) |
 
 ### 模型對照表
