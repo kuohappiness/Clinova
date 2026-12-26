@@ -1,7 +1,7 @@
 // tools/toolchain.mjs、pnpm 的套件安全設定與 tools/check.mjs 的鎖檔比對的測試。
 // 執行：node --test tests/*.test.mjs
-// 0-2 要真的 pnpm：用 tools/toolchain.mjs 裝好的那個（雲端開場與 CI 的 check 都會裝）。找不到時略過並寫原因；
-// 環境變數 CLINOVA_REQUIRE_TOOLCHAIN=1（CI 的 check）時算失敗。
+// 0-2 要真的 pnpm：用 tools/toolchain.mjs 裝好的那個（雲端開場與 CI 的 app 都會裝）。找不到時略過並寫原因；
+// 環境變數 CLINOVA_REQUIRE_TOOLCHAIN=1（CI 的 app）時算失敗。
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

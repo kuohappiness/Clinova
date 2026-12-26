@@ -1,0 +1,28 @@
+{
+  "name": "@clinova/web",
+  "version": "0.0.0",
+  "description": "畫面的外框：用瀏覽器開啟，之後接上各個模組的畫面",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@clinova/shared": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@clinova/server": "workspace:*",
+    "@clinova/testing": "workspace:*",
+    "@playwright/test": "1.63.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.4"
+  }
+}

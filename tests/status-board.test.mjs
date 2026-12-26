@@ -202,22 +202,39 @@ test('CI 的守護：檢查工具的測試都在、Windows 的 job 真的跑、�
   assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m);
   assert.equal((workflow.match(/^\s*permissions:/gm) ?? []).length, 1);
   assert.doesNotMatch(workflow, /continue-on-error/);
-  // 「跳過」也是放寬：只准 check、windows 依 scope.outputs.docs_only 跳過，以及 gate 的 if: always()；scope、docs、history 一律不能有 if:。
+  // 「跳過」也是放寬：只准 check、app、windows 依 scope.outputs.docs_only 跳過，以及 gate 的 if: always()；scope、docs、history 一律不能有 if:。
   const skipIf = "if: needs.scope.outputs.docs_only != 'true'";
-  assert.deepEqual(workflow.match(/^\s*(?:- )?if:.*$/gm)?.map((line) => line.trim()), [skipIf, skipIf, 'if: always()']);
+  assert.deepEqual(workflow.match(/^\s*(?:- )?if:.*$/gm)?.map((line) => line.trim()), [skipIf, skipIf, skipIf, 'if: always()']);
   for (const alwaysJob of ['scope', 'docs', 'history']) assert.doesNotMatch(jobs[alwaysJob], /^\s*(?:- )?if:/m, alwaysJob);
-  for (const codeJob of ['check', 'windows']) {
+  for (const codeJob of ['check', 'app', 'windows']) {
     assert.match(jobs[codeJob], /^ {4}needs: \[scope\]$/m, codeJob);
     assert.match(jobs[codeJob], /^ {4}if: needs\.scope\.outputs\.docs_only != 'true'$/m, codeJob);
     assert.doesNotMatch(jobs[codeJob], /\|\||; *true|set \+e/, codeJob);
   }
   for (const [name, block] of Object.entries(jobs)) assert.match(block, /^ {4}timeout-minutes: \d+$/m, name);
   assert.match(jobs.windows, /^ {4}runs-on: windows-latest$/m);
+  // 系統程式的每一種檢查都在，少一步就紅；資料庫的映像檔固定到雜湊。
+  for (const command of ['pnpm install --frozen-lockfile', 'node tools/check.mjs', 'node --test tests/toolchain.test.mjs', 'pnpm typecheck', 'pnpm boundary', 'pnpm test', 'pnpm e2e']) {
+    assert.ok(jobs.app.split('\n').includes(`      - run: ${command}`), command);
+  }
+  // CI 只叫得到指令的名稱，內容也要鎖住：少查一半或加上 || true，CI 還是綠燈。
+  const { scripts } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
+  assert.deepEqual({ boundary: scripts.boundary, build: scripts.build, e2e: scripts.e2e, test: scripts.test, typecheck: scripts.typecheck }, {
+    boundary: 'node tools/boundary.mjs',
+    build: 'pnpm --filter @clinova/web build',
+    e2e: 'pnpm build && pnpm --filter @clinova/web e2e',
+    test: 'vitest run',
+    typecheck: 'tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json',
+  });
+  const web = JSON.parse(readFileSync(join(REPO, 'apps', 'web', 'package.json'), 'utf8')).scripts;
+  assert.deepEqual([web.build, web.e2e], ['vite build', 'playwright test']);
+  assert.match(jobs.app, /^ {10}CLINOVA_REQUIRE_TOOLCHAIN: '1'$/m);
+  assert.match(jobs.app, /^ {8}image: postgres:18\.\d+@sha256:[0-9a-f]{64}$/m);
   assert.match(jobs.windows, /^ {6}- run: node --test tests\/setup\.test\.mjs$/m);
-  // gate：一定會跑；scope、docs、history 必到且 success，只有明列的兩個 job 在 docs_only==='true' 時允許 skipped。
+  // gate：一定會跑；scope、docs、history 必到且 success，只有明列的三個 job 在 docs_only==='true' 時允許 skipped。
   assert.match(jobs.gate, /^ {4}if: always\(\)$/m);
   assert.match(jobs.gate, /DOCS_ONLY: \$\{\{ needs\.scope\.outputs\.docs_only \}\}/);
-  assert.match(jobs.gate, /const always=\['scope','docs','history'\];const skippable=new Set\(\['check','windows'\]\);/);
+  assert.match(jobs.gate, /const always=\['scope','docs','history'\];const skippable=new Set\(\['check','app','windows'\]\);/);
 });
 
 test('現在的 repo 通過 --check', () => {

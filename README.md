@@ -28,6 +28,8 @@ sh scripts/setup.sh <禁用字清單的路徑>
 
 修改檢查程式後，執行 `node --test tests/*.test.mjs` 確認它仍然有效。
 
+系統程式現在只有骨架，要跑起來見[系統程式的工具](docs/install.md#系統程式的工具)。
+
 ## 文件
 
 | 想知道什麼 | 看哪裡 |

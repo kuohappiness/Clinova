@@ -1,11 +1,10 @@
-# pnpm 的 workspace 與套件安全設定。還沒有任何套件；技術選型定案、開始寫系統程式時才用得到，packages 的資料夾到時再改。
+# pnpm 的 workspace 與套件安全設定（docs/plans/tech-stack.md〈骨架〉）。
 # 寫在這裡、不寫 .npmrc：.npmrc 被 .gitignore 忽略，也在偵測器的檔名黑名單裡，寫在那裡 CI 就沒有。
 # 設定名稱在 pnpm 12.23.0 上實測過；pnpm 遇到不認得的名稱會警告「not recognized」，改這份之後看一次 pnpm install 的輸出。
 packages:
   - apps/*
   - packages/*
   - modules/*
-  - adapters/*
 
 # 套件安裝時的腳本（preinstall、install、postinstall）一律不跑。真的要跑的逐一列在這裡（套件名稱: true，本機路徑的套件要寫成
 # 名稱@file:路徑: true），旁邊寫為什麼。

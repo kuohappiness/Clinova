@@ -24,6 +24,8 @@ id_ed25519*
 # 相依套件與打包的輸出
 node_modules/
 dist/
+test-results/
+playwright-report/
 
 # 資料檔與匯出檔
 /data/

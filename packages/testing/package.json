@@ -1,0 +1,15 @@
+{
+  "name": "@clinova/testing",
+  "version": "0.0.0",
+  "description": "測試共用的工具：一次性的資料庫。只給測試用",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "vitest": "5.1.2"
+  }
+}
