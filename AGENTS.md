@@ -26,7 +26,7 @@
 - 每個新的 clone 先執行 `sh scripts/setup.sh <禁用字清單的路徑>`，沒跑之前 git hook 不會檢查任何東西（[安裝步驟](docs/install.md)）。清單路徑不在這個 repo 裡，不知道就問使用者；AI 不自己編清單，也不拿空清單代替。
 - 開工改檔、取決定編號前跑 `node tools/in-flight.mjs`；和別的 PR 重疊的那段等那邊合併或談定再做，其餘照做（[開工前先看](docs/workflow.md#開工前先看)）。
 - 接手 PR：跑 `node tools/relay.mjs <PR 編號>`，照卡片的下一個工作包做，不重讀整份規格（[工作包與接力卡](docs/plans/ai-collab.md#4-工作包與接力卡)）。
-- **誰能寫**：現在只有 Claude（[現在到哪一步](docs/plans/ai-collab.md#現在到哪一步)）。
+- **誰能寫**：Claude；Gemini 只寫低風險的工作，不合併，開工改跑 `node tools/cloud-guard/install.mjs --status` 和 `node tools/leak-scan.mjs --words-status`（不跑上面的 `setup.sh`），不是「在用」或清單 0 個字就不寫；Codex 只讀（[現在到哪一步](docs/plans/ai-collab.md#現在到哪一步)）。
 - 在本機還是雲端做，照[本機或雲端](docs/agents/quality.md#本機或雲端)判斷；雲端只用虛構資料。
 - 先載入對應的 skill：設計討論用 `discuss`、寫決定用 `decision`、寫或審程式用 `code-quality`、推送與寫 PR 文字前用 `leak-read`。
 
