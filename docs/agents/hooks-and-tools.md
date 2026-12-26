@@ -56,7 +56,7 @@
 
 ## Gemini 雲端的外層腳本
 
-現在沒有開放 Gemini 寫這個 repo（[現在到哪一步](../plans/ai-collab.md#現在到哪一步)），這一段是先放好的，**還沒在這個 repo 實測過**。
+Gemini 可以寫低風險的工作（[現在到哪一步](../plans/ai-collab.md#現在到哪一步)、[D-005](../decisions/D-005.md)）。2026-12-27 在私人的測試倉庫實測同一版程式：新對話一開始就「在用」，提交、推送、PR 文字與改 GitHub 設定共 30 項都符合預期；那次用的是明文的假清單，雜湊過的清單在它的雲端還沒試（待驗證，[設定步驟](../install.md#讓-gemini-的雲端能寫)第 6 步會試）。
 
 Gemini 的雲端不執行 hook 設定檔，git hook 又看不到 `--no-verify`、force push 與 `gh`，所以在它的家目錄裝小腳本 `git`、`gh`、`curl`、`wget`，放在 PATH 最前面：先檢查，過了才叫真的那一支。程式在 `tools/cloud-guard/`，`.agents/environment.json` 讓新對話自動安裝。
 
@@ -68,5 +68,7 @@ Gemini 的雲端不執行 hook 設定檔，git hook 又看不到 `--no-verify`�
 
 - 規則從 `origin/main` 取，不讀工作樹裡的；和 Claude 的 hook 共用同一套，`tools/cloud-guard/rules.mjs` 只加它沒有的：不准直接推 `main`、換掉連線對象、改保護的檔；`gh` 的寫入只放行列出來的幾種；合併與核准全擋。
 - Claude、GitHub Actions、Windows 與 Mac 不用裝；其他 Linux 沒裝就擋下 commit 與 push。
-- 那個雲端放一份空的私人字詞清單（環境變數 `LEAK_SCAN_WORDS`），清單的內容不交給它，所以那些詞在它那邊擋不到，靠讀稿補。
+- 私人字詞清單放在那個雲端的環境變數 `LEAK_SCAN_WORDS`，是雜湊過的版本，不交出原文。值帶著算雜湊的金鑰，**不要印出來**（`env`、`printenv`、`echo` 都不行，外層腳本擋不到這些）；只看字數就用 `node tools/leak-scan.mjs --words-status`。它不用跑 `scripts/setup.sh`：`core.hooksPath` 由外層腳本的安裝設好。
+- **開 PR 要寫 `--head <分支>`**：它只抓 `main` 一個分支，不寫的話 `gh pr create` 會說要先推送（iStock 2026-12-23 實測）。
+- **讀稿的檔**放在 repo 外、它自己的家目錄底下，讀 `/tmp` 會停在權限提示；讀稿用沒有歷史的子代理（iStock 2026-12-23 實測）。
 - 它是護欄，不是隔離：用完整路徑叫 `gh`、自己寫程式打 GitHub 都擋不住。真正收得住的是給它的 GitHub 授權，與 `main` 的保護規則。

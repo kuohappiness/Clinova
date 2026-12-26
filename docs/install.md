@@ -71,6 +71,21 @@ fi
 
 啟動後在同一台電腦打開 log 印出的網址，會看到「Clinova」和資料庫連線的狀態。在 Windows 上，測試的暫時資料庫還沒試過（[技術債](backlog.md#技術債)）。
 
+## 讓 Gemini 的雲端能寫
+
+只開放低風險的工作（[現在到哪一步](plans/ai-collab.md#現在到哪一步)）。使用者做一次，照順序。GitHub 的授權跟著帳號，不跟著 Antigravity 的專案，所以**第 6 步過了才叫它做正事，而且只在這個專案裡叫它寫**。
+
+| 順序 | 在哪裡 | 怎麼設 | 做完會看到 |
+|---|---|---|---|
+| 1 | 自己電腦上的 repo 資料夾 | 用瀏覽器打開 `tools/private-words.html`，貼上禁用字清單，按產生，複製整串值。清單裡另外加一個測試字：自己編一個 10 個字母左右、沒有意思的英文字，不用文件或測試裡出現過的 | 顯示幾個字，和 `v1:` 開頭的一長串。值當密碼看待，不貼進對話 |
+| 2 | Antigravity 的 New Project → Remote | 建一個 Clinova 專用的專案，先不加 repo；在 Project Settings → Environment 按 + Add variable，名稱 `LEAK_SCAN_WORDS`，值貼上第 1 步的 | 變數出現在這個專案，不是全域的 Settings |
+| 3 | [GitHub 的應用程式設定](https://github.com/settings/installations) | Antigravity 的 Configure → Only select repositories，加入 Clinova | 清單多了 Clinova，不要選 All repositories |
+| 4 | Antigravity 的 Project Settings → Resources | Add Resource，選 Clinova | 專案裡有 Clinova |
+| 5 | 在那個專案開新的對話 | 請它跑 `node tools/cloud-guard/install.mjs --status` 和 `node tools/leak-scan.mjs --words-status`，先不要改檔 | 「在用」，而且清單的字數和第 1 步產生時顯示的一樣，不是 0 |
+| 6 | 同一個對話 | 請它開一個測試分支，在 `docs/` 新增一個寫著測試字的檔，試著提交，不推送 | 提交被擋下，說有私人字詞清單裡的字；再請它把那個檔和分支刪掉 |
+
+要停用：把 Clinova 從第 3 步的清單拿掉，它就不能再寫。
+
 ## GitHub 設定（repo 擁有者做一次）
 
 照順序做，保護規則**要等這些檔合併進 `main`、檢查綠燈之後**才匯入，不然所有 PR 都會卡住。第 4、5 步相反，要在 `pages.yml` 合併**之前**做，不然每次發佈都會失敗，直到打開為止。
