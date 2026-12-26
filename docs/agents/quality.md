@@ -55,7 +55,7 @@
 - 擋錯了的軟規則，在程式檔的同一行寫 `leak-ok: 理由` 放行；Markdown、commit 訊息、分支名稱與 PR 文字不接受，改寫法。
 - CI 的最後一關 `gate` 與 PR 說明的檢查 `handoff` 都要綠燈，`main` 才合得進去。
 
-系統程式的技術選型還沒定案。`package.json`、`pnpm-workspace.yaml`、`tools/toolchain.json` 只是先放好的工具設定，不代表選型已定；定案後把型別檢查、各模組的測試加進這張表與 CI 的 `check`。
+系統程式的技術路線照 [D-003](../decisions/D-003.md)，底層工具照 [tech-stack.md](../plans/tech-stack.md)；還沒開始寫。開工時把型別檢查、模組界線的檢查與各模組的測試加進這張表與 CI 的 `check`。
 
 ## 規格來源
 
