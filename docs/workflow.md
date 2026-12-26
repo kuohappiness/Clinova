@@ -22,15 +22,45 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 - 可以跳站：小事談定後直接做，不必寫成決定。
 - 做完的文件不刪不搬，只改狀態；舊連結才不會壞。
 
+## 資料夾總表
+
+新的檔放哪裡，只看這張表；資料夾的用途只寫在這裡，別的文件連過來。最上層多一個資料夾，就在同一個 commit 加一列，資料夾拿掉也把那一列刪掉；第一格寫成 `` `名稱/` `` 才算數。沒做到 `node tools/check.mjs` 會擋（提交前與 CI 都跑）。不進 git 的不列，見 `.gitignore`。
+
+**系統程式**還沒開始寫，資料夾怎麼分等技術選型定案再加進來。
+
+**工具與設定**
+
+| 資料夾 | 用途 | 什麼放得進去 | 細節 |
+|---|---|---|---|
+| [`tools/`](../tools/) | 檢查與產生文件的指令 | 開發用的程式，不放系統程式 | [hooks-and-tools.md](agents/hooks-and-tools.md) |
+| [`scripts/`](../scripts/) | 安裝腳本 | 新的 clone 要跑一次的 | [install.md](install.md) |
+| [`tests/`](../tests/) | `tools/`、`scripts/` 與 hook 的測試 | 只放測試程式、`README.md` 與 `fixtures/`（產生器做的假資料） | [quality.md〈檢查指令〉](agents/quality.md#檢查指令) |
+| [`.githooks/`](../.githooks/) | 提交與推送前的檢查 | git 會執行的 hook，本身只叫 `tools/` 的程式 | [hooks-and-tools.md〈檢查工具的細節〉](agents/hooks-and-tools.md#檢查工具的細節) |
+| [`.github/`](../.github/) | CI、PR 範本、`main` 的保護規則 | GitHub 會讀的設定 | [hooks-and-tools.md〈CI〉](agents/hooks-and-tools.md#ci) |
+| [`.claude/`](../.claude/) | Claude 的設定、hook 與 skill | 只有某類工作才用到的做法寫成 skill | [hooks-and-tools.md〈Claude 的 hook〉](agents/hooks-and-tools.md#claude-的-hook) |
+| [`.agents/`](../.agents/) | Gemini 雲端開場要跑的安裝 | 只有 `environment.json` | [hooks-and-tools.md〈Gemini 雲端的外層腳本〉](agents/hooks-and-tools.md#gemini-雲端的外層腳本) |
+
+**文件**（什麼時候新增、做完怎麼辦：[〈每類文件〉](#每類文件)）
+
+| 資料夾 | 用途 | 什麼放得進去 | 細節 |
+|---|---|---|---|
+| [`docs/`](../docs/) | 全部的文件 | 這一層只放整個專案共用的：`workflow.md`、`roadmap.md`、`feature-map.md`、`backlog.md`、`install.md`；其他放下面的資料夾 | [〈每類文件〉](#每類文件) |
+| [`docs/tasks/`](tasks/) | 要做的工作的規格，一件一份 | 只寫要做什麼；做完的結果放 `results/` 裡同名的檔，第一份結果出現時才建 | [tasks/README.md](tasks/README.md) |
+| [`docs/plans/`](plans/) | 要談好幾輪的規劃與設計 | 我們自己的設計 | [〈每類文件〉](#每類文件) |
+| [`docs/decisions/`](decisions/) | 決定，一條一個檔，只記為什麼 | 使用者明確同意，又是〈什麼才寫成決定〉那幾類 | [寫法與索引](decisions/README.md) |
+| [`docs/agents/`](agents/) | AI 寫程式、改檢查工具時照著做的設定 | 只有某類工作才要讀的；每次都要守的放 `AGENTS.md` | [〈改 AGENTS.md 的五關〉](#改-agentsmd-的五關) |
+
 ## 每類文件
 
-| 文件 | 用途 | 什麼時候進來 | 終點 |
+放哪個資料夾、裡面放什麼見[〈資料夾總表〉](#資料夾總表)；這裡寫每一類什麼時候進來、怎麼結束。
+
+| 文件 | 寫法 | 什麼時候進來 | 終點 |
 |---|---|---|---|
 | `docs/roadmap.md` | 狀態板：〈現在在哪裡〉〈等觸發點〉〈已完成〉三節，由 `node tools/status-board.mjs` 從入口的狀態行產生，不手改 | 開工時在 `docs/tasks/` 或 `docs/plans/` 寫入口，再跑工具 | 做完改入口的狀態行、跑工具 |
-| `docs/tasks/`、`docs/plans/` 的入口 | 一件工作一份，寫法見 [tasks/README.md](tasks/README.md) | 規格寫超過一段、要交給另一個 session，或一個主題要談好幾輪 | 狀態行改成結束的值；檔不刪 |
+| `docs/tasks/`、`docs/plans/` 的入口 | 見 [tasks/README.md](tasks/README.md) | 規格寫超過一段、要交給另一個 session，或一個主題要談好幾輪 | 狀態行改成結束的值；檔不刪 |
 | `docs/feature-map.md` | 功能地圖：全部的功能、狀態、排進哪個里程碑 | 談定一個功能或里程碑時加一列 | 不結束；功能開工、做完時在同一個 PR 改那一列 |
 | `docs/backlog.md` | 〈待處理〉放點子、實機問題、技術債、已知的限制；〈已轉出〉放已經往下走的項目 | 有新點子、發現問題、測試延後時 | 往下走時搬到〈已轉出〉；技術債、實機問題處理完刪掉那一列 |
-| `docs/decisions/` | 一條決定一個檔，[README](decisions/README.md) 是索引與寫法 | 使用者明確同意，又是〈什麼才寫成決定〉那幾類 | 不刪；被取代時在新的那條寫明 |
+| `docs/decisions/` | 見 [decisions/README.md](decisions/README.md) | 使用者明確同意，又是〈什麼才寫成決定〉那幾類 | 不刪；被取代時在新的那條寫明 |
 | `docs/agents/` | [quality.md](agents/quality.md) 寫程式前必讀；[hooks-and-tools.md](agents/hooks-and-tools.md) 只在改檢查工具與 hook、或檢查出問題時讀 | 專案的做法或工具改了 | 不結束，跟著改 |
 | `docs/plans/ai-collab.md` | AI 的分工、換手、審查與合併，和現在做到第幾步 | 流程改了 | 不結束，跟著改 |
 | `docs/install.md` | 安裝步驟：雲端、自己的電腦與 GitHub 設定 | 安裝方式改了 | 不結束，跟著改 |

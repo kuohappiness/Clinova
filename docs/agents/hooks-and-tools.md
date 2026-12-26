@@ -5,7 +5,7 @@
 ## 檢查工具的細節
 
 - `scripts/setup.sh <清單>`：把清單複製到 git 資料夾裡的 `blocklist.txt`、設 `core.hooksPath`；在 Claude 的雲端再把 repo 的 hook 接到 `~/.claude/settings.json`。清單更新後再跑一次。
-- `node tools/check.mjs`：提交前與 CI 都跑。查資訊外流、還沒填的空格、連到不存在的檔、git hook 的執行權限、鎖檔和裝好的套件，以及 Windows 的檔名規則。
+- `node tools/check.mjs`：提交前與 CI 都跑。查資訊外流、還沒填的空格、連到不存在的檔、git hook 的執行權限、鎖檔和裝好的套件、Windows 的檔名規則，以及最上層的資料夾有沒有寫進 [workflow.md〈資料夾總表〉](../workflow.md#資料夾總表)（漏寫的只看最上層；表裡寫了、repo 裡卻沒有的也擋）。
 - `node tools/leak-scan.mjs`：外流的規則都在這一支（[D-001](../decisions/D-001.md)），git hook 與 Claude 的 hook 共用。
   - `.githooks/pre-commit`、`pre-merge-commit`：只看暫存區裡這次改到的檔。
   - `.githooks/commit-msg`：訊息、作者與 committer 的信箱（只准 noreply）與名稱（只准 `IDENT_NAMES` 裡的）、分支名稱、`Step:` 與 `Next:` 的格式。
