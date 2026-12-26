@@ -87,10 +87,79 @@ describe('規則：擋下', () => {
   for (const [name, text, rule] of cases) test(name, () => assert.ok(rules(text).includes(rule), `${rule} 沒擋到：${JSON.stringify(rules(text))}`));
 });
 
+// 沒有分隔的資料，號碼前後會直接貼著別的英數字。
+describe('身分證字號緊貼在其他英數字中間', () => {
+  const lower = VALID_ID.toLowerCase();
+  // 合檢查碼的另外兩個號碼，字母剛好是十六進位數與審查留言連結裡會出現的 x、r。
+  const X_ID = j('x1', '23456787');
+  const R_ID = j('r1', '23456783');
+  test('x 與 r 開頭的號碼單獨出現會擋', () => { for (const id of [X_ID, R_ID]) assert.deepEqual(rules(id), ['tw-id']); });
+
+  const blocked = [
+    ['前面貼著數字', j('000123', VALID_ID)],
+    ['後面貼著生日', j(VALID_ID, '0750101')],
+    ['前後都貼著字母', j('M', VALID_ID, 'TPE')],
+    ['小寫、前後都貼著', j('id', lower, 'x')],
+    ['全形', j('Ｂ', 'Ａ１２３', '４５６７８９', '０')],
+    ['前一個不合檢查碼、後一個合', j(INVALID_ID, VALID_ID)],
+    ['夾在很長的紀錄裡', j('0'.repeat(500), VALID_ID, '1'.repeat(500))],
+    ['剛好 40 字，但幾乎都是數字，不是雜湊', j('0'.repeat(20), lower, '1'.repeat(10))],
+    ['剛好 40 字，只有 6 個字母', j('abcde', lower, '0'.repeat(25))],
+    ['好幾筆小寫的號碼加生日，黏起來剛好 128 字', j(lower, '750101').repeat(8)],
+    ['0 和 x 開頭的號碼，後面是逗號與生日', j('0', X_ID, ',0750101')],
+    ['剛好 40 字的大寫十六進位', j('ABCDEF0000ABCDEF0000', VALID_ID, 'ABCDEF0000')],
+    ['比雜湊多一個字', j('abcdef0000abcdef0000', lower, 'abcdef00001')],
+    ['0x 後面整個號碼', j('0x', lower)],
+    ['大寫的 0X', j('0', X_ID.toUpperCase(), '0750101')],
+    ['留言連結裡其他開頭的號碼', j('#discussion_', lower, '5')],
+    ['別的 # 後面的 r', j('#', R_ID, '5')],
+    ['0 前面還有別的字的 x', j('10', X_ID, '0750101')],
+  ];
+  for (const [name, text] of blocked) test(`擋下：${name}`, () => assert.deepEqual(rules(text), ['tw-id']));
+
+  // 每個字母代表的兩位數，照公開的編碼表抄一份；算式也另外寫（檢查碼補到總和是 10 的倍數），不用程式裡的那一份。
+  const CODES = { A: 10, B: 11, C: 12, D: 13, E: 14, F: 15, G: 16, H: 17, I: 34, J: 18, K: 19, L: 20, M: 21, N: 22, O: 35, P: 23, Q: 24, R: 25,
+    S: 26, T: 27, U: 28, V: 29, W: 32, X: 30, Y: 31, Z: 33 };
+  test('26 個字母、身分證與居留證的 4 種開頭都擋，檢查碼差一的不擋', () => {
+    assert.equal(Object.keys(CODES).length, 26);
+    for (const [letter, code] of Object.entries(CODES)) for (const kind of '1289') {
+      const seven = '4071536';
+      let sum = Math.floor(code / 10) + (code % 10) * 9 + Number(kind) * 8;
+      for (let at = 0; at < 7; at += 1) sum += Number(seven[at]) * (7 - at);
+      const last = (10 - (sum % 10)) % 10;
+      const id = (check) => j('0001', letter, kind, seven, check, '99');
+      assert.deepEqual(rules(id(last)), ['tw-id'], `${letter}${kind} 沒擋到`);
+      assert.deepEqual(rules(id((last + 1) % 10)), [], `${letter}${kind} 檢查碼不對也擋`);
+    }
+  });
+
+  test('檔名、分支名稱與 commit 訊息也擋', () => {
+    const glued = j('0001', VALID_ID, '99');
+    for (const kind of ['path', 'ref', 'message']) assert.ok(rules(glued, { kind }).includes('tw-id'), kind);
+  });
+
+  // 下面這幾種都特地挑「裡面剛好湊得出一個合檢查碼的號碼」的，才測得到放行的判斷。
+  const allowed = [
+    ['不合檢查碼', j('0001', INVALID_ID, '99')],
+    ...[32, 40, 64, 96, 128].map((size) => [`${size} 字的小寫雜湊`, j('abcdef0000', lower, 'abcdef0000'.repeat(12)).slice(0, size)]),
+    ['40 字的雜湊，剛好 7 個字母', j('abcdef', lower, '0'.repeat(24))],
+    ['程式裡的十六進位數', j('0', X_ID, '0f')],
+    ['GitHub 審查留言的連結', j('https://github.com/o/r/pull/1#discussion_', R_ID, '5')],
+    ['GitHub 審查留言的連結（檔案頁）', j('https://github.com/o/r/pull/1/files#', R_ID, '5')],
+  ];
+  for (const [name, text] of allowed) test(`放行：${name}`, () => assert.deepEqual(rules(text), []));
+
+  test('很長的一行不會卡住', () => {
+    const line = j('0', lower).repeat(20_000);
+    const started = Date.now();
+    assert.equal(scanText(line, { path: 'a.csv' }).filter((finding) => finding.rule === 'tw-id').length, 20_000);
+    assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
+  });
+});
+
 describe('規則：放行', () => {
   const cases = [
     ['不合檢查碼的身分證字號', j('id: ', INVALID_ID)],
-    ['比身分證字號長的數字', j('X', VALID_ID, '0')],
     ['允許的 email', j('Co-Authored-By: Claude <noreply', '@', 'anthropic.com>')],
     ['GitHub 的 noreply 信箱', j('1234+someone', '@', 'users.noreply.github.com')],
     ['範例網域', j('a', '@', 'example.com')],
