@@ -47,6 +47,7 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 | [`docs/`](../docs/) | 全部的文件 | 這一層只放整個專案共用的：`workflow.md`、`roadmap.md`、`feature-map.md`、`backlog.md`、`install.md`；其他放下面的資料夾 | [〈每類文件〉](#每類文件) |
 | [`docs/tasks/`](tasks/) | 要做的工作的規格，一件一份 | 只寫要做什麼；做完的結果放 `results/` 裡同名的檔，第一份結果出現時才建 | [tasks/README.md](tasks/README.md) |
 | [`docs/plans/`](plans/) | 要談好幾輪的規劃與設計 | 我們自己的設計 | [〈每類文件〉](#每類文件) |
+| [`docs/references/`](references/) | 參考資料：別人做的開源工具、官方公開的規格、設計範例 | 只收公開的，記重點與連結 | [寫法與索引](references/README.md) |
 | [`docs/decisions/`](decisions/) | 決定，一條一個檔，只記為什麼 | 使用者明確同意，又是〈什麼才寫成決定〉那幾類 | [寫法與索引](decisions/README.md) |
 | [`docs/agents/`](agents/) | AI 寫程式、改檢查工具時照著做的設定 | 只有某類工作才要讀的；每次都要守的放 `AGENTS.md` | [〈改 AGENTS.md 的五關〉](#改-agentsmd-的五關) |
 
@@ -61,6 +62,7 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 | `docs/feature-map.md` | 功能地圖：全部的功能、狀態、排進哪個里程碑；[進度儀表板](https://kuohappiness.github.io/Clinova/)由它產生（[D-002](decisions/D-002.md)） | 談定一個功能或里程碑時加一列 | 不結束；功能開工、做完時在同一個 PR 改那一列 |
 | `docs/backlog.md` | 〈待處理〉放點子、實機問題、技術債、已知的限制；〈已轉出〉放已經往下走的項目 | 有新點子、發現問題、測試延後時 | 往下走時搬到〈已轉出〉；技術債、實機問題處理完刪掉那一列 |
 | `docs/decisions/` | 見 [decisions/README.md](decisions/README.md) | 使用者明確同意，又是〈什麼才寫成決定〉那幾類 | 不刪；被取代時在新的那條寫明 |
+| `docs/references/` | 見 [references/README.md](references/README.md) | 找到之後會用到的公開資料 | 不刪；重新查證時改日期與內容 |
 | `docs/agents/` | [quality.md](agents/quality.md) 寫程式前必讀；[hooks-and-tools.md](agents/hooks-and-tools.md) 只在改檢查工具與 hook、或檢查出問題時讀 | 專案的做法或工具改了 | 不結束，跟著改 |
 | `docs/plans/ai-collab.md` | AI 的分工、換手、審查與合併，和現在做到第幾步 | 流程改了 | 不結束，跟著改 |
 | `docs/install.md` | 安裝步驟：雲端、自己的電腦與 GitHub 設定 | 安裝方式改了 | 不結束，跟著改 |
