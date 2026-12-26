@@ -41,6 +41,8 @@ jobs:
       - run: node tools/status-board.mjs --check
       # 功能地圖每列的狀態和管它的規格對得上（docs/workflow.md〈每類文件〉）：規格已合併、地圖忘了改就擋。
       - run: node tools/feature-map-sync.mjs
+      # 進度儀表板真的產生一次：壞了在分支上就知道，不等合併後發佈失敗（.github/workflows/pages.yml）。
+      - run: node tools/project-dashboard/build.mjs --out "$RUNNER_TEMP/project-dashboard"
       # 技術債的觸發點看得懂、指向的檔與規格那一段都在，那一段也還沒合併（docs/backlog.md〈技術債〉開頭）。
       - run: node tools/tech-debt.mjs --check
       # 已合併、已結案的段，結果檔都有填好的〈對照〉表（docs/workflow.md〈一段做完時〉）。

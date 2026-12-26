@@ -1,0 +1,62 @@
+name: Pages
+# 進度儀表板（docs/decisions/D-002.md）：每次合併到 main，從 docs/feature-map.md 產生網頁、發佈到 GitHub Pages。
+# 另外每小時重建一次：「進行中的 PR 與待辦」不必等合併就更新。
+# 那一節和開場摘要（tools/in-flight.mjs）用同一組收集函式；PR 只列 repo 擁有者開的編號、標題、分支，不放說明。
+# 網頁是公開的：其他內容都來自 repo 裡過了提交前檢查的文件，PR 的標題與分支名稱在產生時過同一支偵測器；不放任何 secret。
+# 用到的 action 都固定到 commit 的雜湊（後面註明版本）：標籤可以被改指到別的 commit，雜湊不行。
+# 不在 PR 的分支上跑：分支上的檢查由 check.yml 的 docs 真的產生一次網頁，再加測試。
+on:
+  push:
+    branches: [main]
+  # 錯開整點與半點（那時 GitHub 的排程最擠、最常晚或漏）。排程只在 main 上跑；repo 連續 60 天沒動靜時 GitHub 會自己停掉排程。
+  schedule:
+    - cron: '17 * * * *'
+
+# 預設什麼權限都不給，每個 job 自己要：產生網頁的只讀 repo，發佈的只能寫 Pages、不碰 repo 的程式。
+permissions: {}
+
+# 同一時間只發佈一次；後面的等前面的發佈完，不取消（取消到一半的發佈可能留下舊版）。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # pull-requests: read 給 --live 讀開著的 PR 列表；只讀，不能改 PR 也不能改 repo。
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # 完整的歷史：查開著的 PR 時要算它和 main 的共同起點，淺的 clone 算不出來。
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # --live：gh 讀開著的 PR（執行機內建 gh，用這個 job 只讀的權杖），git 抓 PR 的內容（公開的 repo，不用帳號）。
+      # 查不到時網頁照樣產生，那一節寫「這次沒查到」。
+      - run: node tools/project-dashboard/build.mjs --out _site --live
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    # github-pages 環境只准 main 發佈（docs/install.md〈GitHub 設定〉）。
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

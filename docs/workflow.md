@@ -58,7 +58,7 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 |---|---|---|---|
 | `docs/roadmap.md` | 狀態板：〈現在在哪裡〉〈等觸發點〉〈已完成〉三節，由 `node tools/status-board.mjs` 從入口的狀態行產生，不手改 | 開工時在 `docs/tasks/` 或 `docs/plans/` 寫入口，再跑工具 | 做完改入口的狀態行、跑工具 |
 | `docs/tasks/`、`docs/plans/` 的入口 | 見 [tasks/README.md](tasks/README.md) | 規格寫超過一段、要交給另一個 session，或一個主題要談好幾輪 | 狀態行改成結束的值；檔不刪 |
-| `docs/feature-map.md` | 功能地圖：全部的功能、狀態、排進哪個里程碑 | 談定一個功能或里程碑時加一列 | 不結束；功能開工、做完時在同一個 PR 改那一列 |
+| `docs/feature-map.md` | 功能地圖：全部的功能、狀態、排進哪個里程碑；[進度儀表板](https://kuohappiness.github.io/Clinova/)由它產生（[D-002](decisions/D-002.md)） | 談定一個功能或里程碑時加一列 | 不結束；功能開工、做完時在同一個 PR 改那一列 |
 | `docs/backlog.md` | 〈待處理〉放點子、實機問題、技術債、已知的限制；〈已轉出〉放已經往下走的項目 | 有新點子、發現問題、測試延後時 | 往下走時搬到〈已轉出〉；技術債、實機問題處理完刪掉那一列 |
 | `docs/decisions/` | 見 [decisions/README.md](decisions/README.md) | 使用者明確同意，又是〈什麼才寫成決定〉那幾類 | 不刪；被取代時在新的那條寫明 |
 | `docs/agents/` | [quality.md](agents/quality.md) 寫程式前必讀；[hooks-and-tools.md](agents/hooks-and-tools.md) 只在改檢查工具與 hook、或檢查出問題時讀 | 專案的做法或工具改了 | 不結束，跟著改 |

@@ -48,13 +48,15 @@ done
 
 ## GitHub 設定（repo 擁有者做一次）
 
-照順序做，保護規則**要等這些檔合併進 `main`、檢查綠燈之後**才匯入，不然所有 PR 都會卡住。
+照順序做，保護規則**要等這些檔合併進 `main`、檢查綠燈之後**才匯入，不然所有 PR 都會卡住。第 4、5 步相反，要在 `pages.yml` 合併**之前**做，不然每次發佈都會失敗，直到打開為止。
 
 | 順序 | 在哪裡 | 怎麼設 | 做完會看到 |
 |---|---|---|---|
 | 1 | [Settings → General](https://github.com/kuohappiness/Clinova/settings) | 勾 Allow auto-merge、Automatically delete head branches；取消 Wikis、Issues、Projects | repo 上方的 Issues、Projects、Wiki 分頁消失 |
 | 2 | [Settings → Actions → General](https://github.com/kuohappiness/Clinova/settings/actions) | Workflow permissions 選 Read repository contents，取消 Allow GitHub Actions to create and approve pull requests | 兩項存檔後維持不變 |
 | 3 | [Settings → Rules → Rulesets](https://github.com/kuohappiness/Clinova/settings/rules) | New ruleset → Import a ruleset，選 `.github/ruleset-main.json`，按 Create | 清單出現 `main`，狀態是 Active；直接推 `main` 會被拒絕。AI 用 `gh api repos/kuohappiness/clinova/rulesets` 看得到這一條，才開始用自動合併 |
+| 4 | [Settings → Pages](https://github.com/kuohappiness/Clinova/settings/pages) | Source 選 GitHub Actions，選了就生效 | 合併之後，[進度儀表板](https://kuohappiness.github.io/Clinova/)打得開 |
+| 5 | [Settings → Environments → github-pages](https://github.com/kuohappiness/Clinova/settings/environments) | Deployment branches 只留 `main`；還沒有這個環境就按 New environment 建一個同名的 | 清單只有 `main` 一條 |
 
 ## 升級與移除
 
