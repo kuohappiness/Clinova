@@ -84,7 +84,7 @@ fi
 | 5 | 在那個專案開新的對話 | 請它跑 `node tools/cloud-guard/install.mjs --status` 和 `node tools/leak-scan.mjs --words-status`，先不要改檔 | 「在用」，而且清單的字數和第 1 步產生時顯示的一樣，不是 0 |
 | 6 | 同一個對話 | 請它開一個測試分支，在 `docs/` 新增一個寫著測試字的檔，試著提交，不推送 | 提交被擋下，說有私人字詞清單裡的字；再請它把那個檔和分支刪掉 |
 
-**讓它定時來領工作**（待驗證，先試一次，見 [ai-collab.md〈Gemini 領工作〉](plans/ai-collab.md#gemini-領工作)）：在 Antigravity 網頁版的 Clinova 專案建一個雲端的 Automation，每小時一次，每次開新的對話，指示貼這一句。2026-12-27 實際建立時一建好就是開著的，和官方說明寫的暫停不一樣，建完看一眼右邊的開關；要停就關掉它。
+**讓它定時來領工作**（2026-12-27 試過一次可以用，見 [ai-collab.md〈Gemini 領工作〉](plans/ai-collab.md#gemini-領工作)）：在 Antigravity 網頁版的 Clinova 專案建一個雲端的 Automation，每小時一次，每次開新的對話，指示貼這一句。2026-12-27 實際建立時一建好就是開著的，和官方說明寫的暫停不一樣，建完看一眼右邊的開關；要停就關掉它。
 
 ```text
 照 AGENTS.md 和 docs/plans/ai-collab.md 的〈Gemini 領工作〉做一次。沒有可以領的工作就直接結束，不要留言，不要自己找事做。
