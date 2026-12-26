@@ -49,13 +49,14 @@
 | 推送前的那次提交、寫 PR 文字前 | `leak-read` skill；沒有發現才在提交訊息最後寫 `Leak-Read: clean` |
 | 改了文件的狀態、技術債或規格的進度 | `node tools/feature-map-sync.mjs`、`node tools/tech-debt.mjs --check`、`node tools/close-check.mjs --check` |
 | 改了 `tools/`、`scripts/`、`.githooks/`、`.claude/hooks/`、`.github/` | 先讀 [hooks-and-tools.md](hooks-and-tools.md)；`node --test tests/*.test.mjs` |
+| 改了 `apps/`、`modules/`、`packages/` 或套件 | `pnpm typecheck`、`pnpm boundary`（模組界線）、`pnpm test`；動到畫面、主程式或啟動方式再跑 `pnpm e2e`。要先裝好[系統程式的工具](../install.md#系統程式的工具) |
 
 - 測試失敗時，修的過程只重跑失敗的那幾個檔，最後再跑一次全部。
 - 測試資料：`tests/` 裡放得進什麼見 [workflow.md〈資料夾總表〉](../workflow.md#資料夾總表)，任何一層叫 `tests/`、`test/`、`__tests__/` 的都算；`fixtures/` 的檔第一行寫產生器、種子與參數（寫法見 `tools/leak-scan.mjs` 的 `FIXTURE_HEADER`）。
 - 擋錯了的軟規則，在程式檔的同一行寫 `leak-ok: 理由` 放行；Markdown、commit 訊息、分支名稱與 PR 文字不接受，改寫法。
 - CI 的最後一關 `gate` 與 PR 說明的檢查 `handoff` 都要綠燈，`main` 才合得進去。
 
-系統程式的技術路線照 [D-003](../decisions/D-003.md)，底層工具照 [tech-stack.md](../plans/tech-stack.md)；還沒開始寫。開工時把型別檢查、模組界線的檢查與各模組的測試加進這張表與 CI 的 `check`。
+系統程式的技術路線照 [D-003](../decisions/D-003.md)，底層工具照 [tech-stack.md](../plans/tech-stack.md)；模組怎麼放照 [modules/README.md](../../modules/README.md)。現在只有骨架，功能還沒開始寫。
 
 ## 規格來源
 

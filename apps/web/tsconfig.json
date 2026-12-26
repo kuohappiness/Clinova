@@ -1,0 +1,13 @@
+{
+  // 畫面的型別檢查：有瀏覽器的型別。打包設定與端對端測試用到 Node，也在這裡檢查。
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["node", "vite/client"],
+    "jsx": "react-jsx",
+    "module": "esnext",
+    "moduleResolution": "bundler"
+  },
+  "include": [".", "../../modules/*/src/web", "../../modules/**/*.tsx", "../../packages/**/*.tsx", "../server/**/*.tsx", "../../tests/**/*.tsx"],
+  "exclude": ["dist", "**/node_modules"]
+}

@@ -48,8 +48,7 @@ jobs:
       # 已合併、已結案的段，結果檔都有填好的〈對照〉表（docs/workflow.md〈一段做完時〉）。
       - run: node tools/close-check.mjs --check
 
-  # 檢查工具與 hook 的測試。用 Node 22：雲端映像跑 hook 與 git hook 的就是它。
-  # 開始寫系統程式、有 pnpm-lock.yaml 之後，在這裡加裝套件、型別檢查與各套件的測試（tools/toolchain.mjs 會裝固定版本的 Node 與 pnpm）。
+  # 檢查工具與 hook 的測試，不裝套件。用 Node 22：沒有裝固定版本的 clone，跑 hook 與 git hook 的就是它。
   check:
     needs: [scope]
     if: needs.scope.outputs.docs_only != 'true'
@@ -64,6 +63,42 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/*.test.mjs
+
+  # 系統程式（docs/plans/tech-stack.md〈骨架〉）：型別、模組界線、各套件的測試，和真的瀏覽器、主程式、資料庫接起來跑一次。
+  app:
+    needs: [scope]
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      # 只有這台執行機連得到、跑完就丟，裡面只有測試自己產生的資料，所以不設密碼。
+      postgres:
+        image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['127.0.0.1:5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      CLINOVA_TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Node 26 與 pnpm：和雲端開場同一支工具，用 tools/toolchain.json 寫死的 SHA-256 核對再裝。
+      - run: node tools/toolchain.mjs install node pnpm >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      # 裝好的套件和鎖檔對得上。
+      - run: node tools/check.mjs
+      # 要用真的 pnpm 的測試：上面的 check 沒裝 pnpm 會略過，這裡找不到就算失敗。
+      - run: node --test tests/toolchain.test.mjs
+        env:
+          CLINOVA_REQUIRE_TOOLCHAIN: '1'
+      - run: pnpm typecheck
+      - run: pnpm boundary
+      - run: pnpm test
+      # 瀏覽器照鎖檔裡的 Playwright 版本下載；pnpm e2e 會先打包畫面。
+      - run: pnpm --filter @clinova/web exec playwright install --with-deps chromium
+      - run: pnpm e2e
 
   # 整段歷史的外流檢查（D-001）：每個 commit 新增或改到的檔、訊息與作者，先加後刪的也掃得到。
   # CI 沒有私人字詞清單，只比對格式的規則；私人字詞由 push 前的 pre-push 擋。
@@ -96,16 +131,16 @@ jobs:
       - run: node --test tests/setup.test.mjs
 
   gate:
-    needs: [scope, docs, check, history, windows]
+    needs: [scope, docs, check, app, history, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # scope、docs、history 必到且每次都要 success；只有明列的兩個 job（check、windows）在純文件改動時允許 skipped，其餘（含日後新增的 job）一律要 success。
+      # scope、docs、history 必到且每次都要 success；只有明列的三個 job（check、app、windows）在純文件改動時允許 skipped，其餘（含日後新增的 job）一律要 success。
       - run: |
           echo "docs_only=$DOCS_ONLY"
           echo "$NEEDS"
-          node -e "const docsOnly=process.env.DOCS_ONLY==='true';const always=['scope','docs','history'];const skippable=new Set(['check','windows']);const n=JSON.parse(process.env.NEEDS);const missing=always.filter((k)=>!n[k]);const bad=Object.entries(n).filter(([k,j])=>docsOnly&&skippable.has(k)?j.result!=='skipped'&&j.result!=='success':j.result!=='success');if(missing.length||bad.length){console.error('沒通過：'+[...missing.map((k)=>k+'=missing'),...bad.map(([k,j])=>k+'='+j.result)].join('、'));process.exit(1)}"
+          node -e "const docsOnly=process.env.DOCS_ONLY==='true';const always=['scope','docs','history'];const skippable=new Set(['check','app','windows']);const n=JSON.parse(process.env.NEEDS);const missing=always.filter((k)=>!n[k]);const bad=Object.entries(n).filter(([k,j])=>docsOnly&&skippable.has(k)?j.result!=='skipped'&&j.result!=='success':j.result!=='success');if(missing.length||bad.length){console.error('沒通過：'+[...missing.map((k)=>k+'=missing'),...bad.map(([k,j])=>k+'='+j.result)].join('、'));process.exit(1)}"
         env:
           NEEDS: ${{ toJSON(needs) }}
           DOCS_ONLY: ${{ needs.scope.outputs.docs_only }}

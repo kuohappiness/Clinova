@@ -19,7 +19,8 @@
 - `node tools/handoff.mjs`：CI 的 `handoff` 查 PR 說明的四塊有沒有空欄；只印欄名，不印說明的內容。
 - `node tools/relay.mjs [PR 編號]`：印接力卡。只讀；印出前過外流偵測器，有發現就整張不印。
 - `node tools/in-flight.mjs`：開場摘要（[workflow.md〈開工前先看〉](../workflow.md#開工前先看)）。
-- `node tools/toolchain.mjs install node pnpm`：照 `tools/toolchain.json` 寫死的 SHA-256 核對再裝。repo 有 `pnpm-lock.yaml` 之前用不到。
+- `node tools/toolchain.mjs install node pnpm`：照 `tools/toolchain.json` 寫死的 SHA-256 核對再裝；雲端開場與 CI 的 `app` 都用它。
+- `node tools/boundary.mjs`（`pnpm boundary`）：查模組界線，規則寫在檔案開頭；要先 `pnpm install`。它的測試是 `tests/boundary.test.ts`，由 `pnpm test` 跑。
 
 ## CI
 
@@ -30,6 +31,7 @@
 | `scope` | 判斷這次是不是只改純文件；看不出來就當作不是 |
 | `docs` | 每次都跑：`check.mjs` 與上面幾支文件的檢查 |
 | `check` | 檢查工具與 hook 的測試（Node 22）；只改純文件時跳過 |
+| `app` | 系統程式（Node 26）：套件和鎖檔對得上、型別、模組界線、測試、打包，再用真的瀏覽器跑一次；只改純文件時跳過 |
 | `history` | 每次都跑：整段歷史的外流檢查 |
 | `windows` | 在 Windows 上跑安裝步驟與 git hook 的測試；只改純文件時跳過 |
 | `gate` | 上面都過才綠。`main` 的保護規則要它綠燈 |

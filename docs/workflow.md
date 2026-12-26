@@ -26,7 +26,13 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 
 新的檔放哪裡，只看這張表；資料夾的用途只寫在這裡，別的文件連過來。最上層多一個資料夾，就在同一個 commit 加一列，資料夾拿掉也把那一列刪掉；第一格寫成 `` `名稱/` `` 才算數。沒做到 `node tools/check.mjs` 會擋（提交前與 CI 都跑）。不進 git 的不列，見 `.gitignore`。
 
-**系統程式**還沒開始寫；技術路線已定案（[D-003](decisions/D-003.md)），資料夾開工時再加進來。
+**系統程式**（現在只有骨架，沒有功能：[tech-stack.md〈骨架〉](plans/tech-stack.md#骨架)）
+
+| 資料夾 | 用途 | 什麼放得進去 | 細節 |
+|---|---|---|---|
+| [`apps/`](../apps/) | 跑得起來的程式：主機（`server`）與畫面（`web`） | 只把模組接起來，不寫功能的規則 | [tech-stack.md〈骨架〉](plans/tech-stack.md#骨架) |
+| [`modules/`](../modules/) | 功能，一個功能一個資料夾 | 掛號、看診這類可以單獨測試、單獨替換的 | [modules/README.md](../modules/README.md) |
+| [`packages/`](../packages/) | 好幾個地方共用的程式 | 不含功能規則的；只有一個模組用到的留在模組裡 | [tech-stack.md〈骨架〉](plans/tech-stack.md#骨架) |
 
 **工具與設定**
 
@@ -34,7 +40,7 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 |---|---|---|---|
 | [`tools/`](../tools/) | 檢查與產生文件的指令 | 開發用的程式，不放系統程式 | [hooks-and-tools.md](agents/hooks-and-tools.md) |
 | [`scripts/`](../scripts/) | 安裝腳本 | 新的 clone 要跑一次的 | [install.md](install.md) |
-| [`tests/`](../tests/) | `tools/`、`scripts/` 與 hook 的測試 | 只放測試程式、`README.md` 與 `fixtures/`（產生器做的假資料） | [quality.md〈檢查指令〉](agents/quality.md#檢查指令) |
+| [`tests/`](../tests/) | `tools/`、`scripts/` 與 hook 的測試；系統程式的測試放在各自的資料夾 | 只放測試程式、`README.md` 與 `fixtures/`（產生器做的假資料） | [quality.md〈檢查指令〉](agents/quality.md#檢查指令) |
 | [`.githooks/`](../.githooks/) | 提交與推送前的檢查 | git 會執行的 hook，本身只叫 `tools/` 的程式 | [hooks-and-tools.md〈檢查工具的細節〉](agents/hooks-and-tools.md#檢查工具的細節) |
 | [`.github/`](../.github/) | CI、PR 範本、`main` 的保護規則 | GitHub 會讀的設定 | [hooks-and-tools.md〈CI〉](agents/hooks-and-tools.md#ci) |
 | [`.claude/`](../.claude/) | Claude 的設定、hook 與 skill | 只有某類工作才用到的做法寫成 skill | [hooks-and-tools.md〈Claude 的 hook〉](agents/hooks-and-tools.md#claude-的-hook) |

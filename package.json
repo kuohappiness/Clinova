@@ -7,6 +7,18 @@
     "node": ">=26.13.1 <27"
   },
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "boundary": "node tools/boundary.mjs",
+    "build": "pnpm --filter @clinova/web build",
+    "e2e": "pnpm build && pnpm --filter @clinova/web e2e",
+    "start": "node apps/server/src/main.ts",
+    "test": "vitest run",
+    "test:tools": "node --test tests/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "oxc-parser": "0.163.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
   }
 }

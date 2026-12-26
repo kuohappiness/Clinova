@@ -42,9 +42,34 @@ for d in Clinova clinova; do
     break
   fi
 done
+
+# PostgreSQL 18：測試系統程式用，不啟動、不建資料庫。
+if [ ! -x /usr/lib/postgresql/18/bin/postgres ]; then
+  (. /etc/os-release
+    echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-18) || echo "PostgreSQL 18 沒有裝好"
+fi
 ```
 
+前半段會裝好 Node.js 26、pnpm 與套件。網路要放行 `apt.postgresql.org`。
+
 沒有建之前：每次開工先執行上面的 `setup.sh`。
+
+## 系統程式的工具
+
+只有要跑系統程式或它的測試才裝；只改文件與檢查工具用不到。照上一節建了雲端環境的，開場就裝好了。
+
+1. Node.js 26 與 pnpm：執行 `node tools/toolchain.mjs install node pnpm`，照固定的版本與 SHA-256 核對，裝在使用者的快取資料夾、不動系統的；它會印出要加進 PATH 的資料夾。
+2. 套件：`pnpm install --frozen-lockfile`。
+3. PostgreSQL 18：裝官方的版本。執行檔不在 `/usr/lib/postgresql/18/bin` 時，把環境變數 `CLINOVA_PG_BIN` 設成它的 `bin` 資料夾。測試自己起一個暫時的資料庫，測完就丟，不碰原有的；中途打斷而留下的，下一次測試時清掉。
+
+| 要做什麼 | 指令 |
+|---|---|
+| 型別、模組界線、測試 | `pnpm typecheck`、`pnpm boundary`、`pnpm test` |
+| 用真的瀏覽器跑一次 | `pnpm e2e`，會先打包畫面（第一次先跑 `pnpm --filter @clinova/web exec playwright install chromium`） |
+| 啟動 | 先 `pnpm build`，把環境變數 `DATABASE_URL` 設成資料庫的連線字串，再 `pnpm start` |
+
+啟動後在同一台電腦打開 log 印出的網址，會看到「Clinova」和資料庫連線的狀態。在 Windows 上，測試的暫時資料庫還沒試過（[技術債](backlog.md#技術債)）。
 
 ## GitHub 設定（repo 擁有者做一次）
 
