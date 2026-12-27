@@ -1,14 +1,15 @@
 # 模組
 
-掛號、看診、批價、列印這類功能，一個功能一個資料夾（[D-003](../docs/decisions/D-003.md) 第 4 點）。現在還沒有任何模組；第一個模組開工時照這裡放。
+掛號、看診、批價、列印這類功能，一個功能一個資料夾（[D-003](../docs/decisions/D-003.md) 第 4 點）。現在有帳號（`accounts`）與代碼檔（`codes`），只有資料表，還沒有功能。
 
 ## 一個模組的樣子
 
 ```text
 modules/<名稱>/
   package.json     名稱是 @clinova/<名稱>；用到的套件都要列出來
+  migrations/      資料表：一次改表一個 SQL 檔
   src/index.ts     正門：別的模組只能用這裡給的
-  src/server/      主機的部分，由 apps/server 接上
+  src/server/      主機的部分，由 apps/server 接上；tables.ts 是資料表的型別，由測試產生
   src/web/         畫面的部分，由 apps/web 接上
   tests/           這個模組自己的測試；用到瀏覽器型別的取名 .test.tsx
 ```
@@ -23,4 +24,19 @@ modules/<名稱>/
 - 只給測試的套件寫在 `devDependencies`，只有 `tests/` 裡的檔能用。
 - 模組可以用 `packages/` 與別的模組，不能反過來用 `apps/`；彼此不能繞成一圈。
 
-**資料也一樣**：每個模組只讀寫自己的資料表，要別人的資料就用對方的正門。這一條現在沒有程式擋，記在[技術債](../docs/backlog.md#技術債)。
+**資料也一樣**：每個模組只讀寫自己的資料表，要別人的資料就用對方的正門。程式或 `.sql` 裡出現別的模組的 schema 就擋；只有升級檔的外鍵可以連過去，而且只能連到前面的模組。
+
+## 資料表
+
+欄位照[建立資料表](../docs/tasks/database-tables.md)的規格。共用的部分在 [`packages/database`](../packages/database/)：
+
+- **改表**：在自己的 `migrations/` 加一個 SQL 檔，檔名是 `0004-做什麼.sql`，號碼全系統共用、接著最大的往下編。主程式啟動時自動補跑，失敗就整個退回、不啟動。
+- **已經在 `main` 上的檔不改**，要改就加新的檔；改了的話，跑過它的資料庫會拒絕啟動。每加一個檔，把它的指紋補進 `apps/server/migrations.json`（測試失敗時會印出來）。
+- **schema 和資料夾同名**（`-` 換成 `_`）。每張表自己寫 `id`，建好後呼叫 `core.add_common_columns('schema.表')` 加上共同的欄位；文字、數字、日期用 `core.line`、`core.note`、`core.amount`、`core.day`。
+- **只有轉入可以空白的欄位**：`check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))`。
+- **程式的型別**：改完表跑 `pnpm test apps/server/tests/schema.test.ts -u`，重新產生 `src/server/tables.ts`。
+- **日期**：用 `asDay('2026-12-27')` 做，寫法不對當場丟錯；資料庫自己會把 `890101` 猜成 1989 年。巢狀讀取（`jsonArrayFrom` 這類）時，編號與金額先在 SQL 裡轉成文字；日期與金額彙整成陣列前先轉成 `date`、`numeric`。
+- **存檔**：都包在 `saveAs(db, { account, host }, …)` 裡，資料庫才知道是誰、哪台電腦；修改用 `updateRow`，帶著讀到的版本，有人先改過就丟 `ChangedError`。不直接用 `updateTable`：漏了版本會蓋掉別人的。
+- 升級檔裡不寫 `commit`、`set`；可以延後的限制，要延後時自己寫 `set constraints all deferred`。模組拿掉了，它的升級檔也不刪。
+- 事件、權限這類名稱寫成 `patients:changed`，不用句點，才不會被當成資料表擋下。
+- 新的模組要先排進 `apps/server/tests/schema-rules.ts` 的 `ORDER`。

@@ -1,0 +1,17 @@
+{
+  "name": "@clinova/database",
+  "version": "0.0.0",
+  "description": "資料庫的地基：連線、升級、存檔的規矩，和每張表共用的欄位與型別",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "kysely": "0.29.10",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@clinova/testing": "workspace:*",
+    "@types/pg": "8.23.1",
+    "vitest": "5.1.2"
+  }
+}

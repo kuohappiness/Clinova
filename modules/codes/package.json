@@ -1,0 +1,18 @@
+{
+  "name": "@clinova/codes",
+  "version": "0.0.0",
+  "description": "官方代碼與自訂品項的資料；現在只有資料表",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server/index.ts"
+  },
+  "dependencies": {
+    "@clinova/database": "workspace:*",
+    "kysely": "0.29.10"
+  },
+  "devDependencies": {
+    "@clinova/testing": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}

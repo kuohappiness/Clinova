@@ -67,7 +67,7 @@ fi
 |---|---|
 | 型別、模組界線、測試 | `pnpm typecheck`、`pnpm boundary`、`pnpm test` |
 | 用真的瀏覽器跑一次 | `pnpm e2e`，會先打包畫面（第一次先跑 `pnpm --filter @clinova/web exec playwright install chromium`） |
-| 啟動 | 先 `pnpm build`，把環境變數 `DATABASE_URL` 設成資料庫的連線字串，再 `pnpm start` |
+| 啟動 | 先 `pnpm build`，把環境變數 `DATABASE_URL` 設成資料庫的連線字串，再 `pnpm start`；資料庫會先自動升級到這一版，連不上或升級失敗就不啟動，並說是哪一個檔 |
 
 啟動後在同一台電腦打開 log 印出的網址，會看到「Clinova」和資料庫連線的狀態。在 Windows 上，測試的暫時資料庫還沒試過（[技術債](backlog.md#技術債)）。
 
