@@ -113,6 +113,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: node tools/leak-scan.mjs --history
+      # 已經在 main 上的升級檔，檔案和指紋一起改也擋下；要和 main 比，所以放在拿得到歷史的這裡。
+      - run: node tools/migrations-locked.mjs
 
   # Windows 的執行機：安裝步驟與 git hook 要在 Git for Windows 上也擋得到。公開的 repo 不收費，不放任何 secret。
   windows:

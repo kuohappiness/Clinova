@@ -10,7 +10,7 @@
 | Clinova 完整計畫書 | 實作中 | 做完最前面那個還沒過關的階段，剩哪幾項看各階段的表 | 使用者、AI | [入口](plans/master-plan.md) |
 | 門診流程與空間配置 | 討論中 | 拆成掛號、看診、批價、列印的規格 | 使用者 | [入口](plans/visit-flow.md) |
 | 匯入代碼檔 | 規劃中 | [建立資料表](tasks/database-tables.md)的第 1 段已經做好，可以開始 | AI | [入口](tasks/code-files.md) |
-| 建立資料表 | 實作中 | 使用者同意後開始第 2 段（病人、轉入、掛號與就診） | 使用者 | [入口](tasks/database-tables.md) |
+| 建立資料表 | 實作中 | 使用者同意後開始第 3 段（處方與費用） | 使用者 | [入口](tasks/database-tables.md) |
 
 ## 等觸發點
 

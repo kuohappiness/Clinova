@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { startTestDatabase, type TestDatabase } from '@clinova/testing';
 import { type Kysely, sql } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { asDay, ChangedError, type Day, type CommonColumns, migrate, openDatabase, readMigrations, type Review, saveAs, SYSTEM_ACCOUNT_ID, updateRow } from '../src/index.ts';
+import { asDay, ChangedError, type Day, deleteRow, type CommonColumns, migrate, openDatabase, readMigrations, type Review, saveAs, SYSTEM_ACCOUNT_ID, updateRow } from '../src/index.ts';
 
 type Tables = {
   'accounts.staff': CommonColumns & { name: string | null; role: string | null; national_id: string | null; start_date: Day | null; end_date: Day | null };
@@ -101,6 +101,24 @@ test('待確認的項目不能拿掉；可以加、可以標處理完、重新�
   for (const review of [null, { role: end_date }]) await expect(change(review)).rejects.toMatchObject({ code: '23514', column: 'review' });
   await change({ end_date: { ...end_date, raw: '民國' }, role: end_date });
   await change({ end_date: { ...end_date, resolved_at: '2026-12-27T09:00:00+08:00' }, role: end_date });
+});
+
+test('刪除也帶著讀到的版本：有人先改過的不刪，刪過的、沒帶版本的也擋下；只刪指定的那一筆', async () => {
+  const [row, other] = [await add(), await add()];
+  const remove = (version: number) => saveAs(db, SYSTEM, (trx) => deleteRow(trx, 'accounts.staff', { id: row.id, version }));
+  await saveAs(db, SYSTEM, (trx) => updateRow(trx, 'accounts.staff', row, { name: '先存的' }));
+  await expect(remove(1)).rejects.toBeInstanceOf(ChangedError);
+  for (const version of [undefined, null, '2', Number.NaN]) await expect(remove(version as number)).rejects.toThrow('版本');
+  expect(await read(row.id)).toMatchObject({ name: '先存的', version: 2 });
+  await remove(2);
+  expect(await db.selectFrom('accounts.staff').select('id').where('id', 'in', [row.id, other.id]).execute()).toEqual([{ id: other.id }]);
+  await expect(remove(2)).rejects.toBeInstanceOf(ChangedError);
+});
+
+test('刪除時還有別的資料連著：說得出是哪一條規則，不會當成有人改過', async () => {
+  const row = await add();
+  await saveAs(db, SYSTEM, (trx) => sql`insert into accounts.account (login_name, staff_id) values ('linked', ${row.id})`.execute(trx));
+  await expect(saveAs(db, SYSTEM, (trx) => deleteRow(trx, 'accounts.staff', row))).rejects.toMatchObject({ code: '23503', constraint: 'account_staff_id_fkey' });
 });
 
 test('只改指定的那一筆', async () => {
