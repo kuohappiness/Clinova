@@ -4,6 +4,8 @@ import type { Segment } from './sources.ts';
 
 /** 資料庫裡已經有的一段。 */
 export interface Stored extends Segment {
+  /** 從官方的檔匯入的，不是從舊系統補的。 */
+  official: boolean;
   id: string;
   version: number;
 }
@@ -20,10 +22,21 @@ export interface CodePlan {
   adjust: Change[];
   update: Change[];
   unchanged: number;
-  /** 給人看的：補上最後一天的、填起日的、官方更正的。 */
+  /** 給人看的：補上最後一天的、填起日的、官方更正的、還有效卻不在檔裡的。 */
   ended: string[];
+  /** 也補上了最後一天，但上次匯入時還沒生效：官方可能是改期或取消，不是換價。 */
+  unconfirmed: string[];
   started: string[];
   corrected: string[];
+  missing: string[];
+}
+
+export interface FileFacts {
+  /** 檔裡是不是含以前的每一段。 */
+  complete: boolean;
+  /** 這個檔與上一次匯入的檔，官方標示的日期。 */
+  date: Day;
+  lastDate: Day | null;
 }
 
 const shift = (day: Day, days: number): Day => {
@@ -35,6 +48,8 @@ const shift = (day: Day, days: number): Day => {
 const from = (segment: { valid_from: Day | null }) => segment.valid_from ?? '';
 const to = (segment: { valid_to: Day | null }) => segment.valid_to ?? '9999';
 export const periodOf = (segment: { valid_from: Day | null; valid_to: Day | null }) => `${segment.valid_from ?? '不知道'}～${segment.valid_to ?? '還有效'}`;
+/** 那一天還有效，或還沒生效。 */
+export const isOpen = (segment: { valid_to: Day | null }, date: Day) => to(segment) >= date;
 const priceOf = (segment: Segment) => segment.values.price as string | null;
 /** 5.3 和 5.30 是同一個價格。 */
 const plain = (price: string) => (price.includes('.') ? price.replace(/\.?0+$/, '') : price);
@@ -48,8 +63,8 @@ export function findOverlap<T extends { valid_from: Day | null; valid_to: Day | 
 }
 
 /** 比對同一個代碼：檔裡的（彼此不重疊）和資料庫裡的。 */
-export function planCode(stored: Stored[], incoming: Segment[]): CodePlan | { conflict: string } {
-  const plan: CodePlan = { add: [], adjust: [], update: [], unchanged: 0, ended: [], started: [], corrected: [] };
+export function planCode(stored: Stored[], incoming: Segment[], { complete, date, lastDate }: FileFacts): CodePlan | { conflict: string } {
+  const plan: CodePlan = { add: [], adjust: [], update: [], unchanged: 0, ended: [], unconfirmed: [], started: [], corrected: [], missing: [] };
   const current = stored.map((row) => ({ row, valid_from: row.valid_from, valid_to: row.valid_to }));
 
   // 原本不知道從哪天開始，檔裡有更早就結束的：從那一段的隔天開始。
@@ -64,13 +79,16 @@ export function planCode(stored: Stored[], incoming: Segment[]): CodePlan | { co
 
   const matched = new Map(incoming.map((segment) => [segment, current.find(({ valid_from }) => valid_from === segment.valid_from)]));
   const kept = current.filter((item) => ![...matched.values()].includes(item));
+  const gone = complete && kept.find(({ row }) => row.official);
+  if (gone) return { conflict: `匯入過的 ${periodOf(gone.row)} 不在檔裡了，官方可能改期或取消，要由人決定` };
   for (const item of kept) {
     // 檔裡有更晚的一段，而且一路接到這一段結束之後：在它的前一天結束。接不滿的不動，下面會查出重疊。
     const next = incoming.map(({ valid_from }) => valid_from).filter((start) => start !== null && start > from(item) && start <= to(item)).sort()[0];
     if (next && incoming.some((segment) => to(segment) >= to(item))) {
       item.valid_to = shift(next, -1);
-      plan.ended.push(`${item.row.code} ${periodOf(item.row)}：最後一天補成 ${item.valid_to}`);
-    }
+      const wasFuture = item.row.official && lastDate && from(item) > lastDate;
+      (wasFuture ? plan.unconfirmed : plan.ended).push(`${item.row.code} ${periodOf(item.row)}：最後一天補成 ${item.valid_to}`);
+    } else if (isOpen(item, date)) plan.missing.push(`${item.row.code} ${periodOf(item)}`);
   }
   const overlap = findOverlap([...kept, ...incoming]);
   if (overlap) return { conflict: `和資料庫裡的期間重疊，要由人決定：${overlap.map(periodOf).join('、')}` };

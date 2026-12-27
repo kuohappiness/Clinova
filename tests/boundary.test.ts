@@ -120,10 +120,10 @@ test.each([
   ['schema 用樣板字串給', query('db.withSchema(`patients`)'), queryAt],
   ['schema 加了 as', query("db.withSchema('patients' as 'patients')"), queryAt],
   ['用中括號叫 withSchema', query("db['withSchema']('patients')"), queryAt],
-  ...["db.updateTable('visits.visit').set({})", "db['updateTable']('visits.visit')", 'const { updateTable } = db', "db.insertInto('visits.visit').onConflict((c) => c.column('id').doUpdateSet({}))", "db.mergeInto('visits.visit')",
+  ...["db.updateTable('visits.visit').set({})", "db['updateTable']('visits.visit')", 'db[`updateTable`]("visits.visit")', 'const { updateTable } = db', "db.insertInto('visits.visit').onConflict((c) => c.column('id').doUpdateSet({}))", "db.mergeInto('visits.visit')", "db.deleteFrom('visits.visit')", 'sql`delete from visits.visit`', 'sql`truncate visits.visit`',
     'sql`update visits.visit set note = null`', 'sql`update only "visits"."visit" as v set note = null`', 'sql`update visits.${table} set note = null`', 'sql`update ${table} set note = null`', "sql.raw('UPDATE visits.visit SET note = null')",
     'sql`insert into visits.visit values (1) on conflict (id) do update set note = null`', 'sql`merge into visits.visit using x on true when matched then delete`', "db.updateTable('visits.visit'); // version-ok:"]
-    .map((code): [string, Record<string, string>, string] => [`沒帶版本就改：${code}`, query(code), 'modules/visits/src/server/index.ts:2  修改資料用 updateRow']),
+    .map((code): [string, Record<string, string>, string] => [`沒帶版本就改：${code}`, query(code), 'modules/visits/src/server/index.ts:2  修改與刪除用 updateRow']),
   ...['alter domain core.amount drop constraint amount_scale', 'alter table only core.migration add x int', 'drop function if exists core.touch()', 'drop schema core cascade', 'delete from core.migration', 'update core.migration set name = null', 'insert into core.migration values (1)', 'merge into core.migration using x on true when matched then delete', 'truncate core.migration', 'truncate table "core".migration']
     .map((sql): [string, Record<string, string>, string] => [`改共用的 core：${sql}`, migration(`${sql};`), `${sqlAt}不能改共用的 core`]),
   ...["set timezone = 'UTC'", "select 1; set local timezone = 'UTC'", "do $$ begin set timezone = 'UTC'; end $$", 'reset all', "select set_config('timezone', 'UTC', true)"]

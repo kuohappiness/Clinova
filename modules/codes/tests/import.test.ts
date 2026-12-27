@@ -90,7 +90,7 @@ test('同一個檔再匯入一次：一筆都不變；內容一樣、只是重�
   expect(await loadRows('drug', rows)).toMatchObject({ rows: 3, added: 0, unchanged: 3, updated: 0, rejected: [], ended: [], corrected: [], missing: [] });
   expect(await everything()).toEqual(before);
 
-  const again = await loadRows('drug', rows.toReversed().map((row) => ({ ...row, 異動: 'Y', 支付價: row.支付價 ?? '5.3' })), { date: asDay('2026-12-02') });
+  const again = await loadRows('drug', rows.toReversed().map((row) => ({ ...row, 異動: 'Y', 支付價: row.支付價 ?? '05.3' })), { date: asDay('2026-12-02') });
   expect(again).toMatchObject({ unchanged: 3, updated: 0 });
   expect((await everything()).slice(0, 3)).toEqual(before.slice(0, 3));
 });
@@ -112,7 +112,7 @@ test('檔裡兩段都有：舊的照官方寫的最後一天', async () => {
 
 test('檔裡已經沒有更早的那一段：不動它', async () => {
   await loadRows('fee', [{ 生效迄日: '20261231' }, { 生效起日: '20270101', 健保支付點數: '120' }]);
-  expect(await loadRows('fee', [{ 生效起日: '20270101', 健保支付點數: '120' }], { date: asDay('2026-12-02') })).toMatchObject({ unchanged: 1, updated: 0, ended: [], missing: [] });
+  expect(await loadRows('fee', [{ 生效起日: '20270101', 健保支付點數: '120' }], { date: asDay('2027-01-01') })).toMatchObject({ unchanged: 1, updated: 0, ended: [], missing: [] });
   expect(await items()).toEqual(['00001X 2021-03-01~2026-12-31 100', '00001X 2027-01-01~ 120']);
 });
 
@@ -181,11 +181,36 @@ test('只有一天有效的收得進來；前一段的最後一天和後一段�
   expect(await loadRows('fee', [{ 生效迄日: '20210302' }, { 生效起日: '20210302' }, { 診療項目代碼: '00002X' }])).toMatchObject({ added: 1, rejected: [expect.stringContaining('重疊'), expect.stringContaining('重疊')] });
 });
 
+test.each<[string, Fields[], string[], Partial<Record<'missing' | 'unconfirmed', string[]>>, string]>([
+  ['取消了，原本的還沒過期', [{ 生效迄日: '20261231' }], ['00001X 2021-03-01~2026-12-31 100', '00001X 2027-01-01~ 120'], { missing: ['00001X 2027-01-01～還有效'] }, '2026-12-20'],
+  ['延後了，原本的已經過期、不在檔裡', [{ 生效起日: '20270201', 健保支付點數: '120' }], ['00001X 2021-03-01~2026-12-31 100', '00001X 2027-01-01~2027-01-31 120', '00001X 2027-02-01~ 120'], { unconfirmed: ['00001X 2027-01-01～還有效：最後一天補成 2027-01-31'] }, '2027-02-05'],
+])('支付標準公告過、還沒生效的下一段：%s：另外列出來請人核對', async (_name, rows, expected, lists, date) => {
+  await loadRows('fee', [{ 生效迄日: '20261231' }, { 生效起日: '20270101', 健保支付點數: '120' }]);
+  expect(await loadRows('fee', rows, { date: asDay(date) })).toMatchObject({ ended: [], missing: [], unconfirmed: [], ...lists });
+  expect(await items()).toEqual(expected);
+});
+
+test('藥品的檔含以前的每一段：匯入過的一段不見了，就是官方改了，不自己接', async () => {
+  await loadRows('drug', [{ 有效迄日: '1151231' }, { 有效起日: '1160101', 支付價: '4.98' }, { 藥品代號: 'XX00000002' }]);
+  const before = await items();
+  const report = await loadRows('drug', [{ 有效迄日: '1160131' }, { 有效起日: '1160201', 支付價: '4.98' }, { 藥品代號: 'XX00000002', 有效起日: '1100301' }], { date: asDay('2026-12-02') });
+  expect(report).toMatchObject({ added: 0, updated: 0, ended: [], unconfirmed: [], rejected: [
+    expect.stringContaining('第 2 列：XX00000001 匯入過的 2027-01-01～還有效 不在檔裡了'), expect.stringContaining('第 3 列：XX00000001'), expect.stringContaining('第 4 列：XX00000002 匯入過的 2021-01-01～還有效 不在檔裡了'),
+  ] });
+  expect(await items()).toEqual(before);
+});
+
+test('從舊系統補的那一段本來就不在藥品的檔裡：照樣接', async () => {
+  await loadRows('drug', [{ 藥品代號: 'XX00000002' }], { date: asDay('2018-12-01') });
+  await store({ kind: 'drug', code: 'XX00000001', price: '6', valid_from: asDay('2019-01-01') });
+  expect(await loadRows('drug', [{}, { 藥品代號: 'XX00000002' }])).toMatchObject({ added: 1, rejected: [], unconfirmed: [], ended: ['XX00000001 2019-01-01～還有效：最後一天補成 2020-12-31'] });
+});
+
 test('消失的代碼不刪：還有效的列出來，已經結束的不列', async () => {
-  await loadRows('drug', [{}, { 藥品代號: 'XX00000002' }, { 藥品代號: 'XX00000003', 有效迄日: '1101231' }]);
+  await loadRows('drug', [{}, { 藥品代號: 'XX00000002' }, { 藥品代號: 'XX00000003', 有效迄日: '1101231' }, { 藥品代號: 'XX00000004', 有效迄日: '1151201' }]);
   await store({ price: '100' });
-  expect(await loadRows('drug', [{}])).toMatchObject({ unchanged: 1, missing: ['XX00000002 2021-01-01～還有效'] });
-  expect(await items()).toHaveLength(4);
+  expect(await loadRows('drug', [{}])).toMatchObject({ unchanged: 1, missing: ['XX00000002 2021-01-01～還有效', 'XX00000004 2021-01-01～2026-12-01'] });
+  expect(await items()).toHaveLength(5);
 });
 
 test('查得出來：沒有這個代碼、那天沒有效、官方沒寫價格、0 元', async () => {
@@ -202,8 +227,9 @@ test.each<[string, SourceName, Fields, string]>([
   ['起日是沒有期限的日期', 'fee', { 生效起日: '29101231' }, '起日太晚：2910-12-31'],
   ['迄日早於起日', 'fee', { 生效迄日: '20210228' }, '迄日早於起日：2021-03-01～2021-02-28'],
   ['價格不是數字', 'fee', { 健保支付點數: '1,000' }, '價格看不懂：1,000'],
+  ['價格是「-」，只有藥品才這樣寫', 'fee', { 健保支付點數: '-' }, '價格看不懂：-'],
   ['價格是負的', 'fee', { 健保支付點數: '-1' }, '價格看不懂：-1'],
-  ['代碼有小寫', 'fee', { 診療項目代碼: '00002x' }, '代碼的寫法不對：00002x'],
+  ['代碼有小寫', 'fee', { 診療項目代碼: '00009x' }, '代碼的寫法不對：00009x'],
   ['代碼空白', 'fee', { 診療項目代碼: '' }, '代碼的寫法不對：空白'],
   ['藥品代碼少一碼', 'drug', { 藥品代號: 'XX0000002' }, '代碼的寫法不對：XX0000002'],
   ['中英文名稱都空白', 'fee', { 中文項目名稱: ' ', 英文項目名稱: '' }, '中英文名稱都空白'],
@@ -222,6 +248,12 @@ test('同一個代碼有一列看不懂：其他列也不收，資料庫裡的�
   expect(report).toMatchObject({ rows: 3, unchanged: 1, missing: [], rejected: ['第 2 列：生效迄日看不懂：壞掉', '第 3 列：00001X 同一個代碼的第 2 列有問題'] });
   expect(await items()).toEqual(['00001X 2021-03-01~ 100', '00002X 2021-03-01~ 100']);
 
+  // 壞的是代碼自己：多了空白、寫成小寫，也算同一個代碼。
+  for (const code of ['00001X ', '00001x']) {
+    const typo = await loadRows('fee', [{ 診療項目代碼: code, 生效迄日: '20261130' }, { 生效起日: '20270101', 健保支付點數: '120' }, { 診療項目代碼: '00002X' }]);
+    expect(typo).toMatchObject({ added: 0, unchanged: 1, ended: [], rejected: [expect.anything(), '第 3 列：00001X 同一個代碼的第 2 列有問題'] });
+  }
+
   const cm = { '2023年版ICD-10-CM/PCS': 'X00.1' };
   await loadRows('icd10cm', [{}, cm]);
   expect(await loadRows('icd10cm', [{ USE: '' }, cm])).toMatchObject({ unchanged: 1, missing: [], rejected: [expect.stringContaining('USE')] });
@@ -233,7 +265,7 @@ test('檔裡的期間重疊：不自己挑，那個代碼都不收', async () =>
 });
 
 test.each<[string, Fields[], Fields[]]>([
-  ['公告過的下一段撤回了', [{ 生效迄日: '20261231' }, { 生效起日: '20270101', 健保支付點數: '120' }], [{}]],
+  ['公告過的下一段撤回，原本的又沒有期限了', [{ 生效迄日: '20261231' }, { 生效起日: '20270101', 健保支付點數: '120' }], [{}]],
   ['起日改早了', [{}], [{ 生效起日: '20200101' }]],
   ['中間插進一段，後面接不起來', [{}], [{ 生效起日: '20250101', 生效迄日: '20251231' }]],
 ])('和資料庫裡的接不起來：不動，列出來由人決定：%s', async (_name, first, second) => {
@@ -314,4 +346,50 @@ test('一次放不下的筆數分批存', async () => {
   const rows = Array.from({ length: 4_001 }, (_, at) => ({ 藥品代號: `XX${String(at).padStart(8, '0')}` }));
   expect(await loadRows('drug', rows)).toMatchObject({ added: 4_001 });
   expect((await db.selectFrom('codes.nhi_item').select((e) => e.fn.countAll<string>().as('count')).executeTakeFirstOrThrow()).count).toBe('4001');
+});
+
+/** 隨機的官方歷史，每個月匯入一次，再逐日對照。次數與種子固定，失敗時重跑得出來。 */
+test.each(['fee', 'drug'] as const)('隨機換價、更正、終止、取消：每一天查到的價格都對，不然就是列在不收的（%s）', async (source) => {
+  let state = 20261227;
+  const random = (below: number) => { state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0; return Math.floor((state / 2 ** 32) * below); };
+  const day = (month: number, date: number) => asDay(new Date(Date.UTC(2020, month, date)).toISOString().slice(0, 10));
+  const official = (value: string | null) => (source === 'fee' ? (value ?? '2910-12-31').replaceAll('-', '') : value ? `${Number(value.slice(0, 4)) - 1911}${value.slice(5).replace('-', '')}` : '9991231');
+  interface Period { from: string; to: string | null; price: string }
+  const truth = new Map(Array.from({ length: 150 }, (_, at) => [`XX${String(at).padStart(8, '0')}`, [{ from: day(0, 1), to: null, price: '100' }] as Period[]]));
+  const changed = new Set<string>();
+  const refused = new Set<string>();
+
+  for (let month = 1; month <= 12; month += 1) {
+    const today = day(month, 1);
+    for (const [code, periods] of truth) {
+      const last = periods.at(-1)!;
+      const event = random(10);
+      if (event < 2 && last.from <= today && !last.to) {
+        // 一兩個月前就公告的換價，有時中間隔一段。
+        const start = month + 1 + random(2);
+        last.to = day(start, random(4) ? 0 : -5);
+        periods.push({ from: day(start, 1), to: null, price: String(random(500)) });
+      } else if (event === 2 && (source === 'drug' || !last.to || last.to >= today)) last.price = String(random(500));
+      else if (event === 3 && last.from <= today && !last.to) last.to = day(month + 2, 0);
+      else if (event === 4 && source === 'drug' && last.from > today) {
+        periods.pop();
+        periods.at(-1)!.to = null;
+        changed.add(code);
+      }
+    }
+    const rows = [...truth].flatMap(([code, periods]) => periods.filter(({ to }) => source === 'drug' || !to || to >= today).map(({ from, to, price }) => (source === 'fee'
+      ? { 診療項目代碼: code, 生效起日: official(from), 生效迄日: official(to), 健保支付點數: price }
+      : { 藥品代號: code, 有效起日: official(from), 有效迄日: official(to), 支付價: price })));
+    const report = await loadRows(source, rows, { date: today });
+    expect(report.added + report.unchanged + report.updated + report.rejected.length).toBe(report.rows);
+    for (const problem of report.rejected) refused.add(/XX\d{8}/.exec(problem)![0]);
+
+    const stored = Map.groupBy(await db.selectFrom('codes.nhi_item').select(['code', 'valid_from', 'valid_to', 'price']).orderBy('valid_from').execute(), ({ code }) => code);
+    for (const [code, periods] of truth) {
+      if (refused.has(code)) continue;
+      expect(stored.get(code)!.map(({ valid_from, valid_to, price }) => ({ from: valid_from, to: valid_to, price })), code).toEqual(periods);
+    }
+  }
+  expect([...refused].sort()).toEqual([...changed].sort());
+  if (source === 'drug') expect(changed.size).toBeGreaterThan(5);
 });

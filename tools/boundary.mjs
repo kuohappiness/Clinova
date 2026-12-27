@@ -8,10 +8,11 @@
 //   6. 資料表：每個模組只能用自己的 schema（和資料夾同名，- 換成 _）。程式與 .sql 裡出現別的模組的「schema.」就擋，apps/ 與 packages/ 也一樣；
 //      唯一的例外是 .sql 的外鍵（references 別的模組的表），方向由 apps/server/tests/schema.test.ts 照真的資料庫檢查。
 //      測試與只給測試的套件（TEST_ONLY）不管；那些套件只能寫在 devDependencies，上線的程式用不到。
-//   7. 修改資料：要上線的程式不直接用 updateTable、doUpdateSet、mergeInto 與 SQL 的 update（漏了版本會蓋掉別人先存的），改用 packages/database 的 updateRow。
+//   7. 修改資料：要上線的程式不直接用 updateTable、doUpdateSet、mergeInto、deleteFrom 與 SQL 的 update、delete（漏了版本會蓋掉或刪掉別人先存的），
+//      改用 packages/database 的 updateRow、deleteRow。
 //      真的要例外，在那一行寫「version-ok: 理由」。
 // import() 的對象要直接寫成字串，檢查才看得到；require、createRequire 與 import.meta.glob 不准用。
-// 看不到的：import.meta.resolve、自己拼出來的路徑與資料表名稱、CSS 的 @import、一句 drop 好幾個時後面的 core、drop extension。平常用不到，審查時留意。
+// 看不到的：import.meta.resolve、自己拼出來的路徑與資料表名稱、CSS 的 @import、一句 drop 好幾個時後面的 core、drop extension、分成幾段接起來或中間夾註解的 update … set 與 delete from。平常用不到，審查時留意。
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -88,8 +89,6 @@ export function schemasInCode(path, text, schemas) {
   if (!schemas.length) return found;
   const mention = new RegExp(`(?<![\\w./])(${schemas.join('|')})"?\\s*\\.(?!\\s*${FILE_NAME})\\s*(?:["\\w*]|$)`, 'gi');
   const look = (value, node) => { for (const [, schema] of value.matchAll(mention)) found.push({ schema: schema.toLowerCase(), line: lineAt(text, node.start) }); };
-  // 沒有變數的樣板字串、加了 as 的字串，和直接寫字串一樣。
-  const textOf = (node) => (node?.type === 'TSAsExpression' ? textOf(node.expression) : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : node?.value);
   const visit = (node) => {
     if (Array.isArray(node)) return node.forEach(visit);
     if (!node || typeof node !== 'object') return undefined;
@@ -104,10 +103,13 @@ export function schemasInCode(path, text, schemas) {
   return found;
 }
 
-const UPDATE_CALLS = new Set(['updateTable', 'doUpdateSet', 'mergeInto']);
-const UPDATE_SQL = /\bupdate\s+(?:only\s+)?[\w".]+(?:\s*\.\s*[\w"]+)?(?:\s+(?:as\s+)?[\w"]+)?\s+set\b|\bdo\s+update\s+set\b|\bmerge\s+into\b/i;
+// 沒有變數的樣板字串、加了 as 的字串，和直接寫字串一樣。
+const textOf = (node) => (node?.type === 'TSAsExpression' ? textOf(node.expression) : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : node?.value);
 
-/** 沒有經過 updateRow 就改資料的行號；那一行寫了 version-ok 與理由的不算。 */
+const UPDATE_CALLS = new Set(['updateTable', 'doUpdateSet', 'mergeInto', 'deleteFrom']);
+const UPDATE_SQL = /\bupdate\s+(?:only\s+)?[\w".]+(?:\s*\.\s*[\w"]+)?(?:\s+(?:as\s+)?[\w"]+)?\s+set\b|\bdo\s+update\s+set\b|\bmerge\s+into\b|\bdelete\s+from\b|\btruncate\s+(?:table\s+)?[\w".]+/i;
+
+/** 沒有經過 updateRow、deleteRow 就改或刪資料的行號；那一行寫了 version-ok 與理由的不算。 */
 export function directUpdates(path, text) {
   const lines = text.split('\n');
   const found = new Set();
@@ -118,7 +120,7 @@ export function directUpdates(path, text) {
   const visit = (node) => {
     if (Array.isArray(node)) return node.forEach(visit);
     if (!node || typeof node !== 'object') return undefined;
-    if (node.type === 'MemberExpression' && UPDATE_CALLS.has(node.computed ? node.property.value : node.property.name)) add(node.property.start);
+    if (node.type === 'MemberExpression' && UPDATE_CALLS.has(node.computed ? textOf(node.property) : node.property.name)) add(node.property.start);
     // 解構拿出來的：const { updateTable } = trx。
     if (node.type === 'ObjectPattern') for (const { key } of node.properties) if (UPDATE_CALLS.has(key?.name ?? key?.value)) add(key.start);
     if (node.type === 'Literal' && typeof node.value === 'string' && UPDATE_SQL.test(node.value)) add(node.start);
@@ -210,7 +212,7 @@ export function checkBoundaries(root) {
         if (problem) problems.push(`${file}:${line}  ${problem}`);
       }
       if (isTestOnly || !isSource(insideOf(self, path))) continue;
-      for (const line of directUpdates(path, readFileSync(path, 'utf8'))) problems.push(`${file}:${line}  修改資料用 updateRow（packages/database），才會帶版本、不蓋掉別人先存的`);
+      for (const line of directUpdates(path, readFileSync(path, 'utf8'))) problems.push(`${file}:${line}  修改與刪除用 updateRow、deleteRow（packages/database），才會帶版本、不蓋掉別人先存的`);
       for (const { schema, line } of schemasInCode(path, readFileSync(path, 'utf8'), schemas)) problems.push(`${file}:${line}  用到別的模組的資料表：${schema}。要它的資料就用它的正門`);
     }
     for (const path of filesIn(self.dir, SQL)) {

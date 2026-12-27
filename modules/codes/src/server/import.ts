@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { type Actor, type Day, saveAs, updateRow } from '@clinova/database';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { FileProblem, parseCsv } from './csv.ts';
-import { type CodePlan, findOverlap, periodOf, planCode, type Stored } from './plan.ts';
+import { type CodePlan, type FileFacts, findOverlap, isOpen, periodOf, planCode, type Stored } from './plan.ts';
 import { RowProblem, type Segment, type Source, type SourceName, SOURCES } from './sources.ts';
 import type { CodesTables } from './tables.ts';
 
@@ -27,11 +27,13 @@ export interface ImportReport {
   rejected: string[];
   /** 舊的那一段補上最後一天。 */
   ended: string[];
+  /** 也補了最後一天，但那一段上次匯入時還沒生效：可能是官方改期或取消，要核對。 */
+  unconfirmed: string[];
   /** 不知道從哪天開始的那一段填上起日。 */
   started: string[];
   /** 官方更正：起日相同，價格或原本寫的迄日不同。 */
   corrected: string[];
-  /** 還有效、檔裡卻沒有了。 */
+  /** 還有效或還沒生效、檔裡卻沒有的。 */
   missing: string[];
 }
 
@@ -69,7 +71,8 @@ function readFile(source: Source, bytes: Uint8Array, rejected: string[]): FileCo
     } catch (error) {
       if (!(error instanceof RowProblem)) throw error;
       rejected.push(`第 ${number} 列：${error.message}`);
-      broken.set(source.codeOf(record[columns.get(source.codeColumn)!]!), `同一個代碼的第 ${number} 列有問題`);
+      // 代碼自己寫壞的（多了空白、小寫），也要對得到正常的那幾列。
+      broken.set(source.codeOf(record[columns.get(source.codeColumn)!]!.trim().toUpperCase()), `同一個代碼的第 ${number} 列有問題`);
     }
   }
   return { rows: records.length, codes, broken };
@@ -77,7 +80,7 @@ function readFile(source: Source, bytes: Uint8Array, rejected: string[]): FileCo
 
 export async function importCodeFile(db: Kysely<CodesTables>, actor: Actor, { source: name, bytes, date, minRows }: ImportOptions): Promise<ImportReport> {
   const source: Source = SOURCES[name];
-  const report: ImportReport = { title: source.title, rows: 0, added: 0, unchanged: 0, updated: 0, rejected: [], ended: [], started: [], corrected: [], missing: [] };
+  const report: ImportReport = { title: source.title, rows: 0, added: 0, unchanged: 0, updated: 0, rejected: [], ended: [], unconfirmed: [], started: [], corrected: [], missing: [] };
   const { rows, codes, broken } = readFile(source, bytes, report.rejected);
   report.rows = rows;
 
@@ -91,10 +94,11 @@ export async function importCodeFile(db: Kysely<CodesTables>, actor: Actor, { so
     if (!codes.size) throw new FileProblem(`沒有一列收得進來：拿錯檔，或官方改了寫法。${report.rejected[0]}`);
 
     const stored = await readStored(trx, source);
+    const facts: FileFacts = { complete: source.complete, date, lastDate: last?.file_date ?? null };
     const plans: CodePlan[] = [];
     for (const [code, found] of codes) {
       const problem = broken.get(code);
-      const plan = problem ? { conflict: problem } : planFound(source, stored.get(code) ?? [], found);
+      const plan = problem ? { conflict: problem } : planFound(source, stored.get(code) ?? [], found, facts);
       if ('conflict' in plan) {
         for (const { number } of found) report.rejected.push(`第 ${number} 列：${code} ${plan.conflict}`);
         continue;
@@ -103,11 +107,11 @@ export async function importCodeFile(db: Kysely<CodesTables>, actor: Actor, { so
       report.added += plan.add.length;
       report.updated += plan.update.length;
       report.unchanged += plan.unchanged;
-      for (const list of ['ended', 'started', 'corrected'] as const) report[list].push(...plan[list]);
+      for (const list of ['ended', 'unconfirmed', 'started', 'corrected', 'missing'] as const) report[list].push(...plan[list]);
     }
     for (const [code, segments] of stored) {
-      const open = segments.find((segment) => !segment.valid_to && isOwned(source, segment));
-      if (open && !codes.has(code) && !broken.has(code)) report.missing.push(`${code} ${periodOf(open)}`);
+      if (codes.has(code) || broken.has(code)) continue;
+      for (const segment of segments) if (isOpen(segment, date) && isOwned(source, segment)) report.missing.push(`${code} ${periodOf(segment)}`);
     }
 
     const file_id = await recordFile(trx, source, { title: source.title, file_date: date, sha256: createHash('sha256').update(bytes).digest('hex'), row_count: rows });
@@ -125,11 +129,11 @@ const CHUNK = 2_000;
 
 const isOwned = (source: Source, { values }: Segment) => Object.entries(source.owns).every(([column, value]) => values[column] === value);
 
-function planFound(source: Source, stored: Stored[], found: Row[]): CodePlan | { conflict: string } {
+function planFound(source: Source, stored: Stored[], found: Row[], facts: FileFacts): CodePlan | { conflict: string } {
   const overlap = findOverlap(found.map(({ number, segment }) => ({ number, valid_from: segment.valid_from, valid_to: segment.valid_to })));
   if (overlap) return { conflict: `的期間在檔裡重疊：第 ${overlap.map(({ number }) => number).join('、')} 列` };
   if ('kind' in source.owns && stored.some((segment) => !isOwned(source, segment))) return { conflict: '已經是別種項目的代碼' };
-  return planCode(stored, found.map(({ segment }) => segment));
+  return planCode(stored, found.map(({ segment }) => segment), facts);
 }
 
 async function readStored(trx: Transaction<CodesTables>, source: Source): Promise<Map<string, Stored[]>> {
@@ -137,9 +141,10 @@ async function readStored(trx: Transaction<CodesTables>, source: Source): Promis
   const rows = source.table === 'codes.diagnosis'
     ? await trx.selectFrom('codes.diagnosis').selectAll().where('kind', '=', source.owns.kind as 'icd10cm').execute()
     : await trx.selectFrom(source.table as 'codes.nhi_item').selectAll().execute();
+  const legacy = new Set((await trx.selectFrom('codes.file').select('id').where('kind', '=', 'legacy').execute()).map(({ id }) => id));
   const stored = new Map<string, Stored[]>();
   for (const { id, version, code, valid_from, valid_to, ...values } of rows) {
-    const segment: Stored = { id, version, code, valid_from, valid_to, values: values as unknown as Segment['values'] };
+    const segment: Stored = { id, version, official: !legacy.has(values.file_id), code, valid_from, valid_to, values: values as unknown as Segment['values'] };
     const segments = stored.get(code);
     if (segments) segments.push(segment);
     else stored.set(code, [segment]);

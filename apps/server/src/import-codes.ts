@@ -1,6 +1,6 @@
 // 匯入官方的代碼檔：pnpm import-codes <哪一種> <檔案> --date 2026-12-27 [--min-rows 100]
 // 說明：docs/tasks/code-files.md〈怎麼用〉。要先啟動過主程式，資料表才建好；連線設定和主程式一樣從環境變數讀。
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -11,9 +11,10 @@ import { loadConfig } from './config.ts';
 const LISTS = {
   rejected: '不收的',
   corrected: '官方更正的',
+  unconfirmed: '補上最後一天、但可能是官方改期或取消的（請核對）',
   ended: '補上最後一天的',
   started: '填上起日的',
-  missing: '還有效、檔裡卻沒有的（沒有刪）',
+  missing: '還有效或還沒生效、檔裡卻沒有的（沒有刪）',
 } satisfies Partial<Record<keyof ImportReport, string>>;
 const SHOWN = 10;
 
@@ -42,10 +43,11 @@ const listsOf = (report: ImportReport, limit: number) => Object.entries(LISTS).f
   return items.length ? [`${name} ${items.length} 筆`, ...items.slice(0, limit).map((item) => `  ${item}`), ...(items.length > limit ? ['  …'] : [])] : [];
 });
 
-function saveReport(source: string, report: ImportReport): string {
+/** 先建好存清單的檔再匯入：匯入之後才發現存不了，重跑時已經沒有變動，更正了什麼就看不到了。 */
+function createReport(source: string): string {
   mkdirSync('data', { recursive: true });
   const path = join('data', `import-codes-${source}-${new Date().toISOString().replace(/[:.]/g, '')}.txt`);
-  writeFileSync(path, `${[summary(report), ...listsOf(report, Infinity)].join('\n')}\n`, { flag: 'wx' });
+  writeFileSync(path, '', { flag: 'wx' });
   return path;
 }
 
@@ -53,19 +55,18 @@ async function main(): Promise<void> {
   const { file, ...options } = readOptions();
   const { DATABASE_URL } = loadConfig(process.env);
   const bytes = readFileSync(file);
+  const path = createReport(options.source);
   const db = openDatabase(DATABASE_URL, () => {});
+  let saved = false;
   try {
     const report = await importCodeFile(db.withTables(), { account: SYSTEM_ACCOUNT_ID, host: hostname() }, { ...options, bytes });
     console.log([summary(report), ...listsOf(report, SHOWN)].join('\n'));
-    try {
-      console.log(`完整的清單：${saveReport(options.source, report)}`);
-    } catch (error) {
-      console.error(`已經匯入，但完整的清單存不進 data/（${(error as NodeJS.ErrnoException).code}）`);
-      process.exitCode = 1;
-      return;
-    }
+    writeFileSync(path, `${[summary(report), ...listsOf(report, Infinity)].join('\n')}\n`);
+    saved = true;
+    console.log(`完整的清單：${path}`);
     if (report.rejected.length) process.exitCode = 2;
   } finally {
+    if (!saved) rmSync(path, { force: true });
     await db.destroy();
   }
 }

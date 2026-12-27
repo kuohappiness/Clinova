@@ -31,6 +31,8 @@ export interface Source {
   codeOf: (text: string) => string;
   /** 官方的檔平常有幾列（2026-12-27），第一次匯入時拿來看檔案完不完整。 */
   usualRows: number;
+  /** 檔裡是不是含以前的每一段。是的話，匯入過的一段不見了就是官方改了它。 */
+  complete: boolean;
   /** 資料表裡的哪幾筆是這個檔管的：檔裡沒有的才算「消失」。 */
   owns: Record<string, string>;
   read: (field: (name: string) => string) => Segment;
@@ -72,10 +74,10 @@ function code(text: string, pattern: RegExp): string {
 }
 
 function price(text: string): string | null {
-  // 官方寫「-」的不是數字，也不是 0。
-  if (!text.trim() || text.trim() === '-') return null;
-  if (!/^\d+(?:\.\d{1,8})?$/.test(text.trim())) throw new RowProblem(`價格看不懂：${text}`);
-  return text.trim();
+  if (!text.trim()) return null;
+  const [, digits] = /^0*(\d+(?:\.\d{1,8})?)$/.exec(text.trim()) ?? [];
+  if (!digits) throw new RowProblem(`價格看不懂：${text}`);
+  return digits;
 }
 
 function names(zh: string, en: string) {
@@ -101,6 +103,7 @@ const diagnosis = (kind: 'icd10cm' | 'icd10pcs', name: string, usualRows: number
   codeColumn: '2023年版ICD-10-CM/PCS',
   codeOf: withoutDot,
   usualRows,
+  complete: false,
   owns: { kind },
   read: (field) => {
     const use = field('USE');
@@ -124,6 +127,7 @@ const institution = (level: string, number: string, dataset: number, usualRows: 
   codeColumn: '醫事機構代碼',
   codeOf: asIs,
   usualRows,
+  complete: false,
   owns: { level },
   read: (field) => {
     if (field('特約類別') !== number) throw new RowProblem(`特約類別不是${level}：${field('特約類別') || '空白'}`);
@@ -147,6 +151,7 @@ export const SOURCES = {
     codeColumn: '藥品代號',
     codeOf: asIs,
     usualRows: 225_000,
+    complete: true,
     owns: { kind: 'drug' },
     read: (field) => ({
       code: code(field('藥品代號'), /^[0-9A-Z]{10}$/),
@@ -154,7 +159,8 @@ export const SOURCES = {
       values: {
         kind: 'drug',
         ...names(field('藥品中文名稱'), field('藥品英文名稱')),
-        price: price(field('支付價')),
+        // 藥品有的寫「-」：不是數字，也不是 0。
+        price: field('支付價').trim() === '-' ? null : price(field('支付價')),
         ingredient: note(field('成分')),
         strength: line(`${field('規格量').trim()} ${field('規格單位').trim()}`),
         dosage_form: line(field('劑型')),
@@ -175,6 +181,7 @@ export const SOURCES = {
     codeColumn: '診療項目代碼',
     codeOf: asIs,
     usualRows: 6_300,
+    complete: false,
     owns: { kind: 'fee' },
     read: (field) => ({
       code: code(field('診療項目代碼'), /^[^\sa-z]+$/),
