@@ -8,3 +8,4 @@ export const IMPORT_TABLES = {
   'orders.prescription': SAME, 'orders.course': SAME, 'orders.order_item': SAME, 'orders.execution': SAME, 'orders.dispensing': [...SAME, 'visit_ref'],
   'orders.item_set': [], 'orders.item_set_line': [],
 } as const;
+export const ITEM_SET_LINE = 'orders.item_set_line';

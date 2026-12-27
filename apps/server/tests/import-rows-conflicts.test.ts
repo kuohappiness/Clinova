@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { decideLink, importRows } from '../src/importing/run.ts';
 import { changeStatus, register, saveVisit } from '../src/visit-flow.ts';
 import {
-  ACTOR, amounts, db, type Drug, each, edit, everything, idOf, insert, inVisit, type Json, linesOf, linkId, loose, made, missing, newSource, one, type Pack, patient,
+  ACTOR, amounts, db, type Drug, each, edit, everything, idOf, insert, inVisit, type Json, linesOf, linkId, loose, made, missing, newSource, one, type Pack, patient, type PatientOptions,
   PERSON, person, removeOrder, removeVisit, run, runWell, sourceRow, targets, theVisit, under, visit, type VisitOptions,
 } from './import-rows-source.ts';
 
@@ -59,7 +59,7 @@ test('位置被人加的占住：那一筆列出來，其他照存，人加的�
   await inVisit(source, '1', (trx, { visit_id }) => insert(trx, 'visits.diagnosis', { visit_id, seq: 2, code_kind: 'icd10cm', code: 'K30', name: '人加的' }));
   await runWell(source, [patient('a'), visit('1', { dx: ['J00', 'R05', 'I10'] })]);
   expect((await under(source, '1', 'visits.diagnosis')).map(({ code }) => code)).toEqual(['J00', 'K30', 'I10']);
-  expect(await sourceRow(source, 'visits', '1')).toMatchObject({ state: 'linked', unresolved: { '第 2 個': '這個位置已經有這邊加的，沒有建立' } });
+  expect(await sourceRow(source, 'visits', '1')).toMatchObject({ state: 'linked', unresolved: { '第 2 個': '這個位置已經有別的，沒有建立' } });
 });
 
 test('來源不再有的那一筆，別的還連著：不刪，列出來', async () => {
@@ -269,7 +269,157 @@ test('編號換了人：別張表的資料也不進舊病歷，原本的不動�
   // 就算前面的已經存了，也沒有掛上去。
   const many = Array.from({ length: 60 }, (_, at) => visit(`m${at}`, { date: '2026-11-01' }));
   await expect(run(late, [...many, patient('a', { chart: `${late}-a`, name: '虛構丙', birth: '1990-02-02' })])).rejects.toThrow('前面送');
-  expect(await sourceRow(late, 'visits', 'm0')).toMatchObject({ state: 'pending', reason: '來源這一輪沒有送這位病人' });
+  expect(await sourceRow(late, 'visits', 'm0')).toMatchObject({ state: 'pending', reason: '來源這一輪沒有送這位病人，或現在不能轉' });
+});
+
+test('看不出是不是同一位：姓名和生日沒有一樣沒變的，連證號也比不出來，就先不動；改名、補生日照樣更新', async () => {
+  const person0 = { name: '虛構甲', birth: '1980-01-01', phones: ['1'] };
+  const blank = null as unknown as string;
+  const cases: [string, PatientOptions, PatientOptions, boolean][] = [
+    ['新的人生日空白', person0, { name: '虛構乙', birth: blank, phones: ['2'] }, false],
+    ['新的人姓名空白', person0, { name: blank, birth: '1990-09-09', phones: ['2'] }, false],
+    ['兩樣都變空白', person0, { name: blank, birth: blank, phones: ['2'] }, false],
+    ['原本生日空白，姓名換掉', { ...person0, birth: blank }, { name: '虛構乙', birth: blank, phones: ['2'] }, false],
+    ['兩樣都變了，證號沒變', { ...person0, id: 'ID' }, { name: '虛構乙', birth: '1990-09-09', phones: ['2'], id: 'ID' }, false],
+    ['證號不同', { ...person0, id: 'ID' }, { name: '虛構乙', birth: blank, phones: ['2'], id: 'OTHER' }, false],
+    ['改名', person0, { ...person0, name: '虛構乙', phones: ['2'] }, true],
+    ['改生日', person0, { ...person0, birth: '1990-09-09', phones: ['2'] }, true],
+    ['補上生日', { ...person0, birth: blank }, { ...person0, phones: ['2'] }, true],
+    ['改名，生日空白但證號沒變', { ...person0, birth: blank, id: 'ID' }, { name: '虛構乙', birth: blank, phones: ['2'], id: 'ID' }, true],
+    ['姓名都有解不開的字，生日換掉', { ...person0, name: '虛\ufffd' }, { name: '虛\ufffd', birth: '1990-09-09', phones: ['2'] }, false],
+    ['姓名有解不開的字，生日沒變', { ...person0, name: '虛\ufffd' }, { ...person0, name: '虛\ufffd', phones: ['2'] }, true],
+    ['一直都空白', { name: blank, birth: blank, phones: ['1'] }, { name: blank, birth: blank, phones: ['2'] }, true],
+  ];
+  for (const [name, before, after, isUpdated] of cases) {
+    const source = newSource();
+    const packs = (options: PatientOptions, ...more: Pack[]) => {
+      const pack = patient('a', { ...options, ...(options.id && { id: idOf(source, options.id) }) });
+      pack.rows[0]!.pieces![0]!.review = { ...(!options.name && { name: missing() }), ...(!options.birth && { birth_date: missing() }) };
+      return [pack, visit('1'), ...more];
+    };
+    await runWell(source, packs(before));
+    const old = await person(source, 'a');
+    for (let round = 0; round < 2; round += 1) await runWell(source, packs(after, visit('2', { date: '2026-12-09' })));
+    const now = await person(source, 'a');
+    expect([name, now.name, now.birth_date]).toEqual(isUpdated ? [name, after.name, after.birth] : [name, old.name, old.birth_date]);
+    expect([name, (await targets(source, 'people', 'a', 'patients.contact')).map(({ value }) => value)]).toEqual([name, isUpdated ? ['2'] : ['1']]);
+    expect([name, (await sourceRow(source, 'visits', '2')).state]).toEqual([name, isUpdated ? 'linked' : 'pending']);
+  }
+});
+
+test('來源的同一個編號有兩位（送來的是待處理）：轉好的那位不動，新的就診不掛上去', async () => {
+  const source = newSource();
+  await runWell(source, [patient('a', { phones: ['1'] }), visit('1')]);
+  const [pack] = [patient('a', { phones: ['2'] })];
+  const waiting = (key: string): Pack => ({ rows: [{ ...pack!.rows[0]!, key, state: 'pending', reason: '編號重複', pieces: [] }] });
+  await runWell(source, [waiting('a'), waiting('a#2'), visit('1'), visit('2', { date: '2026-12-09' })]);
+  expect((await targets(source, 'people', 'a', 'patients.contact')).map(({ value }) => value)).toEqual(['1']);
+  expect(await sourceRow(source, 'visits', '1')).toMatchObject({ state: 'linked' });
+  expect(await sourceRow(source, 'visits', '2')).toMatchObject({ state: 'pending' });
+  await runWell(source, [patient('a', { phones: ['2'] }), visit('1'), visit('2', { date: '2026-12-09' })], { allowMissing: true });
+  expect((await targets(source, 'people', 'a', 'patients.contact')).map(({ value }) => value)).toEqual(['2']);
+  expect(await sourceRow(source, 'visits', '2')).toMatchObject({ state: 'linked' });
+});
+
+test('兩位病人病歷號重複：先拿到的那位留著，另一位的其他資料照樣更新；讓出來之後補得上', async () => {
+  const source = newSource();
+  const slotted = (key: string, options: PatientOptions) => {
+    const made = patient(key, options);
+    for (const piece of made.rows[0]!.pieces!) if (piece.part === '病歷號') piece.slot = true;
+    return made;
+  };
+  const [x, y] = [`${source}-X`, `${source}-Y`];
+  const charts = async () => (await Promise.all(['a', 'b'].map((key) => targets(source, 'people', key, 'patients.patient_number')))).map((rows) => rows.map(({ value }) => value));
+  const phones = async () => (await targets(source, 'people', 'b', 'patients.contact')).map(({ value }) => value);
+  await runWell(source, [slotted('a', { chart: x }), slotted('b', { chart: x, name: '虛構乙' })]);
+  expect(await charts()).toEqual([[x], []]);
+  expect((await sourceRow(source, 'people', 'b')).unresolved).toEqual({ 病歷號: '這個位置已經有別的，沒有建立' });
+  // 換順序、前一位在來源刪掉，都不換人。
+  await runWell(source, [slotted('b', { chart: x, name: '虛構乙', phones: ['1'] }), slotted('a', { chart: x })]);
+  expect([await charts(), await phones()]).toEqual([[[x], []], ['1']]);
+  await runWell(source, [slotted('b', { chart: x, name: '虛構乙', phones: ['2'] })], { allowMissing: true });
+  expect([await charts(), await phones()]).toEqual([[[x], []], ['2']]);
+  // 前一位改成別的號碼：下一輪就補上。
+  for (let round = 0; round < 2; round += 1) await runWell(source, [slotted('a', { chart: y }), slotted('b', { chart: x, name: '虛構乙', phones: ['2'] })]);
+  expect(await charts()).toEqual([[y], [x]]);
+  // 改成別人的號碼：那一筆等人決定，其他照存。
+  expect((await runWell(source, [slotted('a', { chart: y }), slotted('b', { chart: y, name: '虛構乙', phones: ['3'] })])).waiting).toMatchObject([{ target_table: 'patients.patient_number', state: 'conflict' }]);
+  expect([await charts(), await phones()]).toEqual([[[y], [x]], ['3']]);
+  expect((await runWell(source, [slotted('a', { chart: y }), slotted('b', { chart: x, name: '虛構乙', phones: ['3'] })])).waiting).toEqual([]);
+  // 選以這邊為準：不再問，留著原本的號碼。
+  const wrong = [slotted('a', { chart: y }), slotted('b', { chart: y, name: '虛構乙', phones: ['3'] })];
+  await runWell(source, wrong);
+  await decideLink(db, ACTOR, await linkId(source, 'people', 'b', 'patients.patient_number', '病歷號'), 'ours');
+  expect((await runWell(source, wrong)).waiting).toEqual([]);
+  expect(await charts()).toEqual([[y], [x]]);
+  // 沒有來源的病人先用了這個號碼：可能就是同一位，不另建一位。
+  const own = `${source}-Z`;
+  await saveAs(db, PERSON, async (trx) => {
+    const [found] = await loose(trx).insertInto('patients.patient').values({ name: '虛構甲', birth_date: '1980-01-01', sex: 'male' }).returning('id').execute();
+    await insert(trx, 'patients.patient_number', { patient_id: found!.id, kind: 'chart', value: own });
+  });
+  await run(source, [slotted('a', { chart: y }), slotted('b', { chart: x, name: '虛構乙', phones: ['3'] }), slotted('c', { chart: own })]);
+  expect(await sourceRow(source, 'people', 'c')).toMatchObject({ state: 'pending', reason: expect.stringContaining('沒有來源的病人') });
+  // 已經轉好、後來才有號碼的：不會多一位，所以只有號碼不建立。
+  const late = (options: PatientOptions, hasChart: boolean) => {
+    const made = slotted('d', { name: '虛構丁', chart: own, ...options });
+    if (!hasChart) made.rows[0]!.pieces = made.rows[0]!.pieces!.filter(({ part }) => part !== '病歷號');
+    return made;
+  };
+  const rest = [slotted('a', { chart: y }), slotted('b', { chart: y, name: '虛構乙', phones: ['3'] })];
+  await runWell(source, [...rest, late({}, false)], { allowMissing: true });
+  await runWell(source, [...rest, late({ phones: ['4'] }, true)]);
+  expect((await targets(source, 'people', 'd', 'patients.contact')).map(({ value }) => value)).toEqual(['4']);
+  expect((await sourceRow(source, 'people', 'd')).unresolved).toEqual({ 病歷號: '這個位置已經有別的，沒有建立' });
+});
+
+test('品項的編號有過好幾列，留下來的和原本不同：先不換、列出來，決定了才換', async () => {
+  const source = newSource();
+  const packs = (name: string, isWaiting = false): Pack[] => [{ rows: [{ table: 'items', key: 'k', raw: { name }, ...(isWaiting ? { state: 'pending', reason: '編號重複' } : { pieces: [{ table: 'codes.local_item', values: { kind: 'drug', short_code: source, name } }] }) }] }];
+  const name = async () => (await targets(source, 'items', 'k', 'codes.local_item'))[0]!.name;
+  await runWell(source, packs('甲'));
+  await runWell(source, packs('甲', true));
+  expect((await runWell(source, packs('甲'))).waiting).toEqual([]);
+  await runWell(source, packs('甲', true));
+  for (let round = 0; round < 2; round += 1) expect((await runWell(source, packs('乙'))).waiting).toMatchObject([{ target_table: 'codes.local_item', state: 'conflict' }]);
+  expect(await name()).toBe('甲');
+  await decideLink(db, ACTOR, await linkId(source, 'items', 'k', 'codes.local_item'), 'theirs');
+  expect((await runWell(source, packs('乙'))).waiting).toEqual([]);
+  expect(await name()).toBe('乙');
+  await runWell(source, packs('丙'));
+  expect(await name()).toBe('丙');
+});
+
+test('組合換順序、前面插一項、人也加了一項：都更新得進來，排在哪裡由這邊接著排', async () => {
+  const source = newSource();
+  const items: Pack = { rows: ['A', 'B', 'C', 'D'].map((key) => ({ table: 'items', key, raw: { key }, pieces: [{ table: 'codes.local_item', values: { kind: 'drug', short_code: `${source}${key}`, name: `${source} ${key}` } }] })) };
+  const packs = (...lines: [string, string][]): Pack[] => [items, { rows: [{ table: 'sets', key: 's', raw: { lines }, pieces: [
+    { table: 'orders.item_set', part: '組合', values: { name: source } },
+    ...lines.map(([key, dose]) => ({ table: 'orders.item_set_line', part: key, auto_seq: true, values: { dose }, refs: { set_id: { row: 0, target: 'orders.item_set', part: '組合' }, local_item_id: { table: 'items', key, target: 'codes.local_item' } } })),
+  ] }] }];
+  const lines = async () => (await sql<{ line: string }>`select l.seq || right(i.name, 1) || l.dose as line from orders.item_set s join orders.item_set_line l on l.set_id = s.id join codes.local_item i on i.id = l.local_item_id where s.name = ${source} order by l.seq`.execute(db)).rows.map(({ line }) => line);
+  await runWell(source, packs(['A', '1'], ['B', '1']));
+  expect(await lines()).toEqual(['1A1', '2B1']);
+  await runWell(source, packs(['B', '1'], ['A', '2']));
+  expect(await lines()).toEqual(['1A2', '2B1']);
+  await runWell(source, packs(['C', '1'], ['B', '1'], ['A', '2']));
+  expect(await lines()).toEqual(['1A2', '2B1', '3C1']);
+  const set = (await targets(source, 'sets', 's', 'orders.item_set'))[0]!;
+  const item = (await targets(source, 'items', 'D', 'codes.local_item'))[0]!;
+  await saveAs(db, PERSON, (trx) => insert(trx, 'orders.item_set_line', { set_id: set.id, local_item_id: item.id, seq: 4, dose: '9' }));
+  for (let round = 0; round < 2; round += 1) await runWell(source, packs(['D', '1'], ['B', '3'], ['A', '2']));
+  expect(await lines()).toEqual(['1A2', '2B3', '4D9', '5D1']);
+  // C 這個編號變成有兩項：原本連著 B 的照舊，新的 C 不連、列出來；只剩一項之後就連得上。
+  const only = structuredClone(items);
+  Object.assign(items.rows[2]!, { state: 'pending', reason: '編號重複', pieces: [] });
+  await runWell(source, packs(['C', '1'], ['D', '1'], ['B', '3'], ['A', '2']));
+  expect(await lines()).toEqual(['1A2', '2B3', '4D9', '5D1']);
+  expect((await sourceRow(source, 'sets', 's')).unresolved).toEqual({ C: '對不到items的那一筆' });
+  Object.assign(items.rows[2]!, only.rows[2]);
+  Object.assign(items.rows[2]!, { state: 'linked', reason: undefined });
+  Object.assign(items.rows[1]!, { state: 'pending', reason: '編號重複', pieces: [] });
+  await runWell(source, packs(['C', '1'], ['D', '1'], ['B', '4'], ['A', '2']));
+  expect(await lines()).toEqual(['1A2', '2B4', '4D9', '5D1', '6C1']);
 });
 
 test('來源不再送的病人：他的就診變了也不動，寫得出原因', async () => {
@@ -278,7 +428,7 @@ test('來源不再送的病人：他的就診變了也不動，寫得出原因',
   const next = [patient('b'), visit('1', { complaint: '來源改的' })];
   for (let round = 0; round < 2; round += 1) await runWell(source, next, { allowMissing: true });
   expect(await theVisit(source, '1')).toMatchObject({ chief_complaint: '虛構主訴' });
-  expect((await sourceRow(source, 'visits', '1')).unresolved).toEqual({ 這一包: '來源這一輪沒有送這位病人' });
+  expect((await sourceRow(source, 'visits', '1')).unresolved).toEqual({ 這一包: '來源這一輪沒有送這位病人，或現在不能轉' });
   await runWell(source, [patient('a'), ...next]);
   expect(await theVisit(source, '1')).toMatchObject({ chief_complaint: '來源改的' });
 });
@@ -489,7 +639,7 @@ test('一列好幾項的資料，病人換了人或這一輪沒有送：項數�
     const other = isSent ? [patient('a', { name: '虛構丙', birth: '1990-02-02' })] : [];
     await runWell(source, [...other, patient('b'), many('丙')], { allowMissing: true });
     expect((await targets(source, 'allergies', 'a', 'patients.allergy')).map(({ substance }) => substance)).toEqual(['甲', '乙']);
-    expect((await sourceRow(source, 'allergies', 'a')).unresolved).toEqual({ 整列: isSent ? '來源的這個編號可能換了人' : '來源這一輪沒有送這位病人' });
+    expect((await sourceRow(source, 'allergies', 'a')).unresolved).toEqual({ 整列: isSent ? '來源的這個編號可能換了人' : '來源這一輪沒有送這位病人，或現在不能轉' });
     await runWell(source, [patient('a'), patient('b'), many('丙')]);
     expect((await targets(source, 'allergies', 'a', 'patients.allergy')).map(({ substance }) => substance)).toEqual(['丙']);
   }

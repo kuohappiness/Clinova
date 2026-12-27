@@ -20,7 +20,8 @@ export async function compareRows(trx: DatabaseTransaction, table: string, rows:
   if (!rows.length) return new Map();
   const found = await sql<Compared>`
     select t.id, t.version, to_jsonb(t) as ours, to_jsonb(jsonb_populate_record(null::${sql.table(table)}, wanted.given)) as given
-    from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as wanted (id bigint, given jsonb) join ${sql.table(table)} t on t.id = wanted.id`.execute(trx);
+    from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as wanted (id bigint, given jsonb) join ${sql.table(table)} t on t.id = wanted.id
+    where t.id in (${sql.join(rows.map(({ id }) => id))})`.execute(trx); // 寫明編號：不然資料庫猜不到有幾筆，會把整張表掃一遍
   return new Map(found.rows.map((row) => [row.id, row]));
 }
 
@@ -60,8 +61,8 @@ export async function hasChildren(trx: DatabaseTransaction, table: string, id: s
 }
 
 /** 這次就診接下來排第幾。 */
-export async function nextSeq(trx: DatabaseTransaction, table: string, visitId: string): Promise<number> {
-  const { rows } = await sql<{ seq: number }>`select coalesce(max(seq), 0)::int + 1 as seq from ${sql.table(table)} where visit_id = ${visitId}`.execute(trx);
+export async function nextSeq(trx: DatabaseTransaction, table: string, column: 'visit_id' | 'set_id', owner: string): Promise<number> {
+  const { rows } = await sql<{ seq: number }>`select coalesce(max(seq), 0)::int + 1 as seq from ${sql.table(table)} where ${sql.ref(column)} = ${owner}`.execute(trx);
   return rows[0]!.seq;
 }
 

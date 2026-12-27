@@ -8,7 +8,7 @@ import { type MergeReport, mergeSamePerson, PATIENT } from '@clinova/patients/se
 import { lastVisitDates } from '@clinova/registration/server';
 import { OtherVisitsError, VisitProblemsError } from '../visit-flow.ts';
 import { Message, type Pack, skippedOf, TARGETS } from './format.ts';
-import { type Context, decide, FormatProblem, Importer, type Kept, type Known, loadKnown, loadRefs, ReadBackProblem, type Refs } from './pack.ts';
+import { type Context, decide, FormatProblem, Importer, type Kept, type Known, loadKnown, loadRefs, ReadBackProblem, type Refs, UnsureProblem } from './pack.ts';
 
 const PACKS_AT_ONCE = 50;
 const TRIES = 3;
@@ -58,7 +58,7 @@ export async function importRows(db: Database, actor: Actor, lines: AsyncIterabl
     const short = [...before].filter(([table, count]) => isShort(count, count - (tables[table] ?? 0))).map(([table, count]) => `${table} 從 ${count} 列變成 ${tables[table] ?? 0} 列`);
     if (short.length && !options.allowMissing) throw new ImportStopped(`來源可能不完整，什麼都沒有存：${short.join('、')}`);
 
-    const context: Context = { source, run: await saveAs(db, actor, (trx) => startRun(trx, source)), read: new Set() };
+    const context: Context = { source, run: await saveAs(db, actor, (trx) => startRun(trx, source)), read: new Set(), held: new Set() };
     /** 已經有列連過去、卻還沒送的病人。 */
     const early = new Set<string>();
     const received: Record<string, number> = Object.fromEntries(Object.keys(tables).map((table) => [table, 0]));
@@ -84,12 +84,13 @@ export async function importRows(db: Database, actor: Actor, lines: AsyncIterabl
         isWhole = true;
         continue;
       }
-      for (const { table, key, pieces } of message.rows) {
+      for (const { table, key, state, pieces } of message.rows) {
         received[table] = (received[table] ?? 0) + 1;
         if (message.visit) continue;
         // 還沒送的病人，連到他的都沒有存，所以停在這裡不會有人掛錯。
         if (early.has(rowKey(table, key)) && pieces.some((piece) => piece.table === PATIENT)) throw new ImportStopped(`${table}：病人要排在連到他的資料前面送`);
-        context.read.add(rowKey(table, key));
+        // 現在不能轉的（例如同一個編號有兩位）不算讀到：不知道新的資料該連到哪一位。
+        (state === 'linked' ? context.read : context.held).add(rowKey(table, key));
       }
       for (const row of message.rows) for (const piece of row.pieces) for (const { target, table, key } of Object.values(piece.refs)) {
         if (target === PATIENT && table && key && !context.read.has(rowKey(table, key))) early.add(rowKey(table, key));
@@ -228,7 +229,7 @@ async function savePack(trx: DatabaseTransaction, context: Context, pack: Pack, 
 }
 
 /** 資料庫不收這個值（22、23 開頭），或存檔時的檢查不過；其他的是程式或資料庫本身的問題，整輪停。 */
-const isRefused = (error: unknown) => error instanceof ChangedError || error instanceof VisitProblemsError || error instanceof OtherVisitsError || error instanceof ReadBackProblem
+const isRefused = (error: unknown) => error instanceof ChangedError || error instanceof VisitProblemsError || error instanceof OtherVisitsError || error instanceof ReadBackProblem || error instanceof UnsureProblem
   || /^2[23]/.test((error as { code?: string } | null)?.code ?? '');
 
 /** 只說是哪一條規則，不帶資料庫的訊息：裡面可能有那一列的內容。 */
@@ -236,6 +237,6 @@ function reasonOf(error: unknown): string {
   const { code, constraint, column } = (error ?? {}) as { code?: string; constraint?: string; column?: string };
   if (error instanceof VisitProblemsError) return '就診底下的內容彼此對不起來';
   if (error instanceof OtherVisitsError) return '連到別次就診';
-  if (error instanceof ChangedError || error instanceof ReadBackProblem || error instanceof FormatProblem) return error.message;
+  if (error instanceof ChangedError || error instanceof ReadBackProblem || error instanceof UnsureProblem || error instanceof FormatProblem) return error.message;
   return [constraint ?? column, code].filter(Boolean).join(' ') || (error as Error | null)?.name || '不明';
 }

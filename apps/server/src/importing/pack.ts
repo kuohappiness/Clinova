@@ -6,7 +6,8 @@ import {
   addLinks, addRows, aliveIds, changeLink, changeRow, compareRows, deleteTarget, dropLink, FILLED_HERE, hasChildren, insertTargets, type KnownLink, type KnownRow, linkedTargets, linksWith, loadRows, markRead,
   mergeReview, nextSeq, rowKey, rowsOfVisit, type RowState, type RowValues, unresolvedReview, updateTarget,
 } from '@clinova/imports/server';
-import { PATIENT, samePersonIds } from '@clinova/patients/server';
+import { chartHolders, isClear, PATIENT, PATIENT_NUMBER, PERSONAL_NUMBERS, samePersonIds } from '@clinova/patients/server';
+import { ITEM_SET_LINE } from '@clinova/orders/server';
 import { DONE, importRegistration, lockRegistration, type NewRegistration, REGISTRATION, registrationsOn } from '@clinova/registration/server';
 import { INSURED_COLUMNS, lockVisit, setCompleted, VISIT, visitIdOf } from '@clinova/visits/server';
 import { correctRegistration, openVisit, register } from '../visit-flow.ts';
@@ -23,6 +24,8 @@ export interface Context {
   run: string;
   /** 這一輪已經收到的列（就診以外的）。病人要先讀過，才知道這個編號有沒有換人。 */
   read: Set<string>;
+  /** 這一輪送來、但現在不能轉的列（就診以外的）：之前轉好的留著，新的不連過去。 */
+  held: Set<string>;
 }
 
 /** 一筆換好的內容，存進 base 比對用。連到別筆的記來源的編號；對不到的是 null，之後對得到了才看得出變了。 */
@@ -52,8 +55,9 @@ interface Built {
 
 /** 記帳用的，不是換好的內容。
  *  #sets 整組的（記在掛號）、#sent 上次送來的 unresolved、#theirs 等人決定時來源的內容、#take 決定以來源為準時這邊是第幾版、
- *  #fixed 這邊更正過掛號的病人或健保、純自費、#self 這邊是純自費所以放不進來、#with 跟著哪一組一起決定、#gone 來源沒有這一筆了、#identity 換了人、#manual 要在這邊更正、#changed 這邊刪掉之後來源又改過。 */
-const MARKS = ['#sets', '#sent', '#theirs', '#take', '#with', '#gone', '#identity', '#manual', '#fixed', '#self', '#changed'];
+ *  #fixed 這邊更正過掛號的病人或健保、純自費、#self 這邊是純自費所以放不進來、#with 跟著哪一組一起決定、#gone 來源沒有這一筆了、#identity 換了人、#manual 要在這邊更正、#changed 這邊刪掉之後來源又改過、
+ *  #unsure 編號之前有好幾列，留下來的不一定是原本那一列。 */
+const MARKS = ['#sets', '#sent', '#theirs', '#take', '#with', '#gone', '#identity', '#manual', '#fixed', '#self', '#changed', '#unsure'];
 /** 內容換新時照樣留著的。 */
 const KEPT = ['#sets', '#sent'];
 /** 只留換好的內容，去掉記帳用的。 */
@@ -74,6 +78,19 @@ function withoutInsured(piece: Piece): Piece {
   const [values, review] = [omit(piece.values), omit(piece.review)];
   return Object.values(piece.values).filter((value) => !isBlank(value)).length === Object.values(values).filter((value) => !isBlank(value)).length ? piece : { ...piece, values, review };
 }
+/** 編號可能換了人：姓名和生日至少要有一樣沒變，才看得出是同一位；有空白、比不出來的，再看證號。 */
+function isMaybeOther(item: Item, identity: string[], old: Json, now: Json): boolean {
+  const both = identity.map((name) => [old[name] ?? null, now[name] ?? null]);
+  if (both.some(([before, after]) => isClear(before) && before === after)) return false;
+  // 都沒變：解不開的字看起來一樣，所以連原始內容一起比。
+  const given = (base: Json) => identity.map((name) => [base[name] ?? null, (base.review as Review | undefined)?.[name]?.raw ?? null]);
+  if (isDeepStrictEqual(given(old), given(now))) return false;
+  if (both.flat().every(isClear)) return true;
+  const numbers = item.row.pieces.filter(({ table, values }) => table === PATIENT_NUMBER && PERSONAL_NUMBERS.includes(String(values.kind)));
+  return !numbers.some(({ values }) => item.known!.links.some(({ target_table, base }) => target_table === PATIENT_NUMBER && base.kind === values.kind && base.value === values.value));
+}
+/** 轉好的一列現在不能轉，記在 unresolved 的名稱與開頭。 */
+const [WHOLE_ROW, NOT_NOW] = ['整列', '來源現在不能轉：'];
 /** 別的還連著，刪不掉。 */
 const STILL_LINKED = '23503';
 
@@ -215,7 +232,7 @@ export class Importer {
     const [states, hold] = [this.#states, this.#hold];
     // 對照要連到來源的列，所以新的列先存。
     const news = this.#items.filter((item) => !item.known);
-    for (const item of this.#items) if (item.known?.links.length && item.row.state !== 'linked') this.#note(item, '整列', `來源現在不能轉：${item.row.reason}`);
+    for (const item of this.#items) if (item.known?.links.length && item.row.state !== 'linked') this.#note(item, WHOLE_ROW, `${NOT_NOW}${item.row.reason}`);
     const added = await addRows(this.#trx, this.#context.run, this.#context.source, news.map((item) => ({ table: item.row.table, key: item.key, values: this.#rowValues(item, states.get(item)!) })));
     for (const [at, item] of news.entries()) item.known = added[at];
     const active = this.#items.filter((item) => states.get(item)!.state === 'linked' && item.row.state === 'linked');
@@ -336,7 +353,11 @@ export class Importer {
     const deleted: Built['deleted'] = [];
     let blocked: string | undefined;
     for (const [column, ref] of Object.entries(piece.refs)) {
-      const { symbol, id, isOtherPerson, isDeleted } = await this.#resolve(ref);
+      const { symbol, id: found, isOtherPerson, isDeleted } = await this.#resolve(ref);
+      // 連到的那個編號現在有好幾列，不知道是哪一列：原本就連著的照舊，新的不連。
+      const isUnsure = ref.target !== PATIENT && ref.row === undefined && this.#context.held.has(rowKey(ref.table!, ref.key!))
+        && !item.known?.links.some(({ target_table, part, base }) => target_table === piece.table && part === piece.part && ((base['#refs'] ?? {}) as Json)[column] === symbol);
+      const id = isUnsure ? undefined : found;
       refs[column] = id === undefined ? null : symbol;
       values[column] = id ?? null;
       if (id !== undefined) {
@@ -361,7 +382,7 @@ export class Importer {
     if (ref.target !== PATIENT || ref.row !== undefined) return undefined;
     if (isOtherPerson) return '來源的這個編號可能換了人';
     const [table, key] = [ref.table!, ref.key!];
-    return this.#context.read.has(rowKey(table, key)) || this.#context.read.has(rowKey(table, key.replace(/#\d+$/, ''))) ? undefined : '來源這一輪沒有送這位病人';
+    return this.#context.read.has(rowKey(table, key)) || this.#context.read.has(rowKey(table, key.replace(/#\d+$/, ''))) ? undefined : '來源這一輪沒有送這位病人，或現在不能轉';
   }
 
   /** 這一列現在連到的病人不能確定，或上次連到的那位換了人：整列都不能動，刪也不行。上次那位只是來源不再有的，例如來源自己合併了，照平常的規則改掛。 */
@@ -487,12 +508,29 @@ export class Importer {
       if (isAdded) return;
       this.#adding = [];
       this.#visit = visit;
-      return this.#note(item, labelOf(piece), '這個位置已經有這邊加的，沒有建立');
+      if (piece.table === PATIENT_NUMBER) await this.#checkChart(built, item);
+      return this.#note(item, labelOf(piece), '這個位置已經有別的，沒有建立');
     }
     const inherited = await this.#inherited(piece.table);
-    const seq = piece.auto_seq ? { seq: this.#seqs.get(piece.table) ?? (this.#isNewVisit ? 1 : await nextSeq(this.#trx, piece.table, this.#visitId)) } : {};
-    if (seq.seq) this.#seqs.set(piece.table, seq.seq + 1);
+    const seq = piece.auto_seq ? { seq: await this.#nextSeq(piece.table, built.values) } : {};
     this.#adding.push({ item, built, values: { ...built.values, ...inherited, ...seq, review: orNull(built.base.review) } });
+  }
+
+  /** 接在最後：同一次就診，或同一個組合。 */
+  async #nextSeq(table: string, values: Json): Promise<number> {
+    const [column, owner] = table === ITEM_SET_LINE ? ['set_id' as const, String(values.set_id)] : ['visit_id' as const, this.#visitId];
+    const key = pieceKey(table, owner);
+    const seq = this.#seqs.get(key) ?? (column === 'visit_id' && this.#isNewVisit ? 1 : await nextSeq(this.#trx, table, column, owner));
+    this.#seqs.set(key, seq + 1);
+    return seq;
+  }
+
+  /** 病歷號被占住：占住的是另一位轉進來的病人，只有號碼不建立；是人先在這邊建好的，可能就是同一位，整包先待處理；已經轉好的病人不會多一位，一樣只有號碼不建立。 */
+  async #checkChart({ values }: Built, item: Item): Promise<void> {
+    if (values.kind !== 'chart' || !item.known!.links.some((link) => link.target_table === PATIENT && this.#newLinks.includes(link))) return;
+    const holders = await chartHolders(this.#trx, String(values.value));
+    const linked = await linkedTargets(this.#trx, PATIENT, holders);
+    if (holders.some((id) => !linked.has(id))) throw new UnsureProblem('這邊已經有同一個病歷號、沒有來源的病人，先確認是不是同一位');
   }
 
   async #flush(): Promise<void> {
@@ -593,7 +631,7 @@ export class Importer {
       const base = { ...old, ...keep(link.base, KEPT), ...marks };
       if (link.state !== 'conflict' || !isDeepStrictEqual(link.base, base)) await this.#setLink(link, { base, state: 'conflict' });
     };
-    if (identity.length && identity.every((name) => old[name] != null && built.base[name] != null && old[name] !== built.base[name])) return conflict('來源的這個編號可能換了人', { '#identity': true });
+    if (identity.length && isMaybeOther(item, identity, old, built.base)) return conflict('來源的這個編號可能換了人', { '#identity': true });
     const oldRefs = await this.#oldRefs(old);
     let before = old;
     let isOurPatient = true;
@@ -613,6 +651,7 @@ export class Importer {
     const isTaken = link.base['#take'] === (table === VISIT ? this.#visitVersion : target.version);
     const theirs = { '#theirs': built.base, ...(isTaken && { '#take': link.base['#take'] }), ...(!isOurPatient && { '#fixed': true }) };
     const group = this.#frozen.get(symbol);
+    if (!isTaken && this.#isUnsure(item, link)) return conflict('這個編號之前有好幾列，看不出留下來的是不是原本那一列', { ...theirs, '#unsure': true });
     if (group) return conflict('連著的費用或收付款兩邊都改過，先不動', { ...theirs, '#with': group });
     if (built.blocked) return conflict(built.blocked, theirs);
     if (this.#isOursSelf && isInsured(built.piece)) return conflict(ONLY_SELF, { ...theirs, '#self': true });
@@ -620,13 +659,29 @@ export class Importer {
 
     const changes = { ...blank, ...built.values, review: mergeReview(target.ours.review as Review | null, built.base.review) };
     const row = { id: link.target_id, version: target.version };
-    const claimed = table === REGISTRATION ? undefined : await this.#claim();
-    // 就診從鎖住之後只有這一包會改，所以用占住之後的版本。
-    if (claimed && table === VISIT) row.version = claimed.version;
-    if (table === REGISTRATION) await this.#changeRegistration(row, changes, target.ours);
-    else await updateTarget(this.#trx, link.target_table, row, changes);
+    const update = async () => {
+      const claimed = table === REGISTRATION ? undefined : await this.#claim();
+      // 就診從鎖住之後只有這一包會改，所以用占住之後的版本。
+      if (claimed && table === VISIT) row.version = claimed.version;
+      if (table === REGISTRATION) await this.#changeRegistration(row, changes, target.ours);
+      else await updateTarget(this.#trx, link.target_table, row, changes);
+      return true;
+    };
+    if (built.piece.slot) {
+      const visit = this.#visit;
+      if (!await attempt(this.#trx, update, (code) => TAKEN.has(code))) {
+        this.#visit = visit;
+        return conflict('這個位置已經有別的，沒有更新', theirs);
+      }
+    } else await update();
     this.#written.push({ table: link.target_table, id: link.target_id, given: built.values });
     await accept();
+  }
+
+  /** 上一輪還不能轉，這一輪回來卻不一樣了：同一個編號可能留下了另一列。病人另外看有沒有換人，就診看掛號。 */
+  #isUnsure(item: Item, link: KnownLink): boolean {
+    if (this.#pack.visit || item.row.pieces.some(({ identity }) => identity.length)) return false;
+    return link.base['#unsure'] === true || String(item.known!.unresolved?.[WHOLE_ROW] ?? '').startsWith(NOT_NOW);
   }
 
   async #changeRegistration(row: { id: string; version: number }, { patient_id: _patient, payer: _payer, visit_date, ...changes }: Json, ours: Json): Promise<void> {
@@ -705,7 +760,7 @@ export class Importer {
       const reason = await this.#patientProblem(item);
       if (!reason) continue;
       held.add(item);
-      if (!item.known!.links.length || !await this.#isSourceSame(item)) this.#keep(item, '整列', reason);
+      if (!item.known!.links.length || !await this.#isSourceSame(item)) this.#keep(item, WHOLE_ROW, reason);
     }
     items = items.filter((item) => !held.has(item));
     const wanted = new Map(items.map((item) => [item, new Set(item.row.pieces.map((piece) => pieceKey(piece.table, piece.part)))]));
@@ -927,6 +982,10 @@ const storedSets = (row: KnownRow) => (row.links.find(({ target_table }) => targ
 /** 送進來的內容不合約定：是讀來源的程式寫錯了，整輪停下來。訊息不帶內容。 */
 export class FormatProblem extends Error {
   override name = 'FormatProblem';
+}
+/** 可能會弄錯人：這一包先不存，等人確認。 */
+export class UnsureProblem extends Error {
+  override name = 'UnsureProblem';
 }
 export class ReadBackProblem extends Error {
   override name = 'ReadBackProblem';

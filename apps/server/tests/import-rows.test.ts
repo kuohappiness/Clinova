@@ -297,24 +297,25 @@ test('證號相同的併到最近來過的那一份；拆開之後重跑不會�
 
 test('沒來過的併到病歷號大的；有一對姓名生日都不同或比不出來，整組不併、列出來核對', async () => {
   const source = newSource();
-  const [tie, differ, blank] = [idOf(source, 'x'), idOf(source, 'y'), idOf(source, 'z')];
+  const [tie, differ, blank, broken] = [idOf(source, 'x'), idOf(source, 'y'), idOf(source, 'z'), idOf(source, 'w')];
   const noName = patient('blank2', { id: blank });
   Object.assign(noName.rows[0]!.pieces![0]!, { values: { birth_date: '1980-01-01', sex: 'male' }, review: { name: missing('解不開') } });
   const packs = [
     patient('t9', { id: tie, chart: `${source}-9` }), patient('t10', { id: tie, chart: `${source}-10` }),
     patient('d1', { id: differ }), patient('d2', { id: differ }), patient('d3', { id: differ, name: '虛構戊', birth: '1999-09-09' }),
     patient('blank1', { id: blank }), noName,
+    patient('broken1', { id: broken, name: '\ufffd' }), patient('broken2', { id: broken, name: '\ufffd', birth: '1980-01-02' }),
   ];
   expect((await runWell(source, packs, { noMerge: false })).merge).toMatchObject({ merged: 1 });
   expect(await person(source, 't9')).toMatchObject({ merged_into: (await person(source, 't10')).id });
   const names = new Map<string, string>();
-  for (const key of ['d1', 'd2', 'd3', 'blank1', 'blank2']) names.set((await person(source, key)).id, key);
+  for (const key of ['d1', 'd2', 'd3', 'blank1', 'blank2', 'broken1', 'broken2']) names.set((await person(source, key)).id, key);
   const checks = async () => (await sql<Saved>`select * from patients.same_person_check order by id`.execute(db)).rows.filter(({ patient_a }) => names.has(patient_a));
-  expect((await checks()).map((row) => [names.get(row.patient_a), names.get(row.patient_b), row.result])).toEqual([['d1', 'd3', null], ['d2', 'd3', null], ['blank1', 'blank2', null]]);
+  expect((await checks()).map((row) => [names.get(row.patient_a), names.get(row.patient_b), row.result])).toEqual([['d1', 'd3', null], ['d2', 'd3', null], ['blank1', 'blank2', null], ['broken1', 'broken2', null]]);
   // 核對過是同一人的就併；還沒核對的不重複列。
   await edit('patients.same_person_check', (await checks())[2]!.id, { result: 'same', decided_at: new Date(), decided_by: '1' });
   expect((await runWell(source, packs, { noMerge: false })).merge).toMatchObject({ merged: 1 });
-  expect(await checks()).toHaveLength(3);
+  expect(await checks()).toHaveLength(4);
 });
 
 test('中間一份把兩份連在一起：頭尾的姓名和生日都不同，第三份就不併', async () => {

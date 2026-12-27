@@ -77,8 +77,11 @@ const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const smallerFirst = (a: string, b: string): [string, string] => (BigInt(a) < BigInt(b) ? [a, b] : [b, a]);
 const pairOf = (a: string, b: string) => smallerFirst(a, b).join(' ');
 
+/** 有解不開的字（U+FFFD）就和空白一樣比不出來：兩個不同的壞字看起來會一樣。 */
+export const isClear = (value: unknown): value is string => typeof value === 'string' && !value.includes('\ufffd');
+
 /** 姓名和生日要看得出至少一樣相同；看不出來的由人核對。 */
 function doubtOf(a: { name: string | null; birth_date: string | null }, b: { name: string | null; birth_date: string | null }, why: string): string | undefined {
-  if (a.name === null || b.name === null || a.birth_date === null || b.birth_date === null) return `${why}，但姓名或生日有空白，比不出來`;
+  if (![a.name, b.name, a.birth_date, b.birth_date].every(isClear)) return `${why}，但姓名或生日有空白或解不開的字，比不出來`;
   return a.name !== b.name && a.birth_date !== b.birth_date ? `${why}，但姓名和生日都不同` : undefined;
 }
