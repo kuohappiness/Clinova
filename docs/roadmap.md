@@ -11,6 +11,7 @@
 | 門診流程與空間配置 | 討論中 | 拆成掛號、看診、批價、列印的規格 | 使用者 | [入口](plans/visit-flow.md) |
 | 匯入代碼檔 | 規劃中 | 等[建立資料表](tasks/database-tables.md)的第 1 段合併後開始 | AI | [入口](tasks/code-files.md) |
 | 建立資料表 | 實作中 | 做第 1 段，合併前再問使用者 | AI | [入口](tasks/database-tables.md) |
+| 產生虛構的病人與就診資料 | 實作中 | 做完產生程式與測試，請沒參與的 AI 審 | AI | [入口](tasks/fake-data.md) |
 
 ## 等觸發點
 

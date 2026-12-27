@@ -39,6 +39,7 @@
 | `apps/web` | 畫面，打包後由主程式提供 |
 | `packages/shared` | 主機與畫面都要用的資料格式 |
 | `packages/testing` | 測試用的暫時資料庫，測完就丟 |
+| `packages/fake-data` | 產生虛構的病人與就診資料（`pnpm fake-data`），規格見 [fake-data.md](../tasks/fake-data.md) |
 | `modules/` | 功能的模組，現在是空的；放法見 [modules/README.md](../../modules/README.md) |
 
 - **主程式直接執行 TypeScript**：Node.js 26 內建，不用先編譯；只有畫面要打包。
