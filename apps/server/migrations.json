@@ -1,5 +1,6 @@
 {
   "0001-core.sql": "50232d51275d6d6a3e5c25d2c85dcb0b3cb4e676cf1ce8f4be7f6ba233c88b35",
   "0002-accounts.sql": "73229d52e6a4f176440db86e683980b52f0fcd6504112d9fb16ad51ecbbc0ae6",
-  "0003-codes.sql": "67c73cdb4fffc263df0a9fdeb5b3954259de55fbaff6c93f54d14e1f87176c69"
+  "0003-codes.sql": "67c73cdb4fffc263df0a9fdeb5b3954259de55fbaff6c93f54d14e1f87176c69",
+  "0004-codes-short-code-and-legacy.sql": "f6c096e93eb9769ce5be02f78df0cfb09ee58e55821b24f83fffc98d77f36d14"
 }

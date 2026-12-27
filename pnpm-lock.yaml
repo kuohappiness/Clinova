@@ -200,6 +200,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@clinova/codes':
+        specifier: workspace:*
+        version: link:../../modules/codes
       '@clinova/database':
         specifier: workspace:*
         version: link:../../packages/database

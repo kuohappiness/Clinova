@@ -39,7 +39,7 @@ export async function updateRow<Tables, Table extends keyof Tables & string>(
   // 每張表都有 id 與 version，但從泛型的 Tables 看不出來：借一張假想的表 any_table 的型別，實際跑的是 table。
   const rows = trx as unknown as Kysely<{ any_table: { id: string; version: number } }>;
   try {
-    const saved = await rows.updateTable(table as 'any_table').set({ ...changes, version: row.version }).where('id', '=', row.id).returning('version').executeTakeFirst();
+    const saved = await rows.updateTable(table as 'any_table').set({ ...changes, version: row.version }).where('id', '=', row.id).returning('version').executeTakeFirst(); // version-ok: 就是這裡帶上版本
     if (saved) return saved.version;
   } catch (error) {
     if ((error as { code?: unknown }).code !== CHANGED) throw error;

@@ -8,6 +8,8 @@
 //   6. 資料表：每個模組只能用自己的 schema（和資料夾同名，- 換成 _）。程式與 .sql 裡出現別的模組的「schema.」就擋，apps/ 與 packages/ 也一樣；
 //      唯一的例外是 .sql 的外鍵（references 別的模組的表），方向由 apps/server/tests/schema.test.ts 照真的資料庫檢查。
 //      測試與只給測試的套件（TEST_ONLY）不管；那些套件只能寫在 devDependencies，上線的程式用不到。
+//   7. 修改資料：要上線的程式不直接用 updateTable、doUpdateSet、mergeInto 與 SQL 的 update（漏了版本會蓋掉別人先存的），改用 packages/database 的 updateRow。
+//      真的要例外，在那一行寫「version-ok: 理由」。
 // import() 的對象要直接寫成字串，檢查才看得到；require、createRequire 與 import.meta.glob 不准用。
 // 看不到的：import.meta.resolve、自己拼出來的路徑與資料表名稱、CSS 的 @import、一句 drop 好幾個時後面的 core、drop extension。平常用不到，審查時留意。
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -102,6 +104,32 @@ export function schemasInCode(path, text, schemas) {
   return found;
 }
 
+const UPDATE_CALLS = new Set(['updateTable', 'doUpdateSet', 'mergeInto']);
+const UPDATE_SQL = /\bupdate\s+(?:only\s+)?[\w".]+(?:\s*\.\s*[\w"]+)?(?:\s+(?:as\s+)?[\w"]+)?\s+set\b|\bdo\s+update\s+set\b|\bmerge\s+into\b/i;
+
+/** 沒有經過 updateRow 就改資料的行號；那一行寫了 version-ok 與理由的不算。 */
+export function directUpdates(path, text) {
+  const lines = text.split('\n');
+  const found = new Set();
+  const add = (offset) => {
+    const line = lineAt(text, offset);
+    if (!/version-ok: *\S/.test(lines[line - 1])) found.add(line);
+  };
+  const visit = (node) => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== 'object') return undefined;
+    if (node.type === 'MemberExpression' && UPDATE_CALLS.has(node.computed ? node.property.value : node.property.name)) add(node.property.start);
+    // 解構拿出來的：const { updateTable } = trx。
+    if (node.type === 'ObjectPattern') for (const { key } of node.properties) if (UPDATE_CALLS.has(key?.name ?? key?.value)) add(key.start);
+    if (node.type === 'Literal' && typeof node.value === 'string' && UPDATE_SQL.test(node.value)) add(node.start);
+    // 變數的位置補一個字，表名是變數的也看得到。
+    if (node.type === 'TemplateLiteral' && UPDATE_SQL.test(node.quasis.map(({ value }) => value.raw).join(' x '))) add(node.start);
+    return Object.values(node).forEach(visit);
+  };
+  visit(parse(path, text).program);
+  return [...found].sort((a, b) => a - b);
+}
+
 /** 一個 .sql 檔的問題：[{ problem, line }]。own 是自己的 schema（packages/ 沒有），schemas 是別的模組的。 */
 export function sqlProblems(text, { own, schemas }) {
   // 註解換成一樣長的空白，行號才不會跑掉；字串留著，動態組出來的 SQL 也要看。
@@ -182,6 +210,7 @@ export function checkBoundaries(root) {
         if (problem) problems.push(`${file}:${line}  ${problem}`);
       }
       if (isTestOnly || !isSource(insideOf(self, path))) continue;
+      for (const line of directUpdates(path, readFileSync(path, 'utf8'))) problems.push(`${file}:${line}  修改資料用 updateRow（packages/database），才會帶版本、不蓋掉別人先存的`);
       for (const { schema, line } of schemasInCode(path, readFileSync(path, 'utf8'), schemas)) problems.push(`${file}:${line}  用到別的模組的資料表：${schema}。要它的資料就用它的正門`);
     }
     for (const path of filesIn(self.dir, SQL)) {

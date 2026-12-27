@@ -1,6 +1,6 @@
 # 模組
 
-掛號、看診、批價、列印這類功能，一個功能一個資料夾（[D-003](../docs/decisions/D-003.md) 第 4 點）。現在有帳號（`accounts`）與代碼檔（`codes`），只有資料表，還沒有功能。
+掛號、看診、批價、列印這類功能，一個功能一個資料夾（[D-003](../docs/decisions/D-003.md) 第 4 點）。現在有帳號（`accounts`），只有資料表；代碼檔（`codes`），有資料表與[匯入](../docs/tasks/code-files.md)，還沒有畫面。
 
 ## 一個模組的樣子
 
@@ -36,7 +36,7 @@ modules/<名稱>/
 - **只有轉入可以空白的欄位**：`check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))`。
 - **程式的型別**：改完表跑 `pnpm test apps/server/tests/schema.test.ts -u`，重新產生 `src/server/tables.ts`。
 - **日期**：用 `asDay('2026-12-27')` 做，寫法不對當場丟錯；資料庫自己會把 `890101` 猜成 1989 年。巢狀讀取（`jsonArrayFrom` 這類）時，編號與金額先在 SQL 裡轉成文字；日期與金額彙整成陣列前先轉成 `date`、`numeric`。
-- **存檔**：都包在 `saveAs(db, { account, host }, …)` 裡，資料庫才知道是誰、哪台電腦；修改用 `updateRow`，帶著讀到的版本，有人先改過就丟 `ChangedError`。不直接用 `updateTable`：漏了版本會蓋掉別人的。
+- **存檔**：都包在 `saveAs(db, { account, host }, …)` 裡，資料庫才知道是誰、哪台電腦；修改用 `updateRow`，帶著讀到的版本，有人先改過就丟 `ChangedError`。不直接用 `updateTable`：漏了版本會蓋掉別人的，`pnpm boundary` 會擋；真的要例外，在那一行寫 `version-ok: 理由`。
 - 升級檔裡不寫 `commit`、`set`；可以延後的限制，要延後時自己寫 `set constraints all deferred`。模組拿掉了，它的升級檔也不刪。
 - 事件、權限這類名稱寫成 `patients:changed`，不用句點，才不會被當成資料表擋下。
 - 新的模組要先排進 `apps/server/tests/schema-rules.ts` 的 `ORDER`。
