@@ -1,6 +1,6 @@
 import { addCodes } from './codes.ts';
 import { Dataset } from './dataset.ts';
-import { addDays, isDate, openDay } from './dates.ts';
+import { addDays, ageOn, isDate, openDay } from './dates.ts';
 import { addLegacy } from './legacy.ts';
 import { IdNumbers, People } from './people.ts';
 import { Random } from './random.ts';
@@ -23,7 +23,7 @@ export function generate(options: Partial<Options> = {}) {
   const { seed, patients, asOf } = { ...DEFAULTS, ...options };
   if (!Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32) throw new Error('seed 要是 0 到 4294967295 的整數');
   if (!Number.isInteger(patients) || patients > MAX_PATIENTS) throw new Error(`patients 要是整數，最多 ${MAX_PATIENTS}`);
-  // 部分負擔用 2023-07-01 起的金額，最早的就診在這一天的一年多以前。
+  // 部分負擔用 2023-07-01 起的金額；除了轉入的舊資料，最早的就診在這一天的四個月前。
   if (!isDate(asOf) || asOf < '2025-01-01' || asOf > '2099-12-31') throw new Error('as-of 要是 2025-01-01 到 2099-12-31 的日期，寫成 YYYY-MM-DD');
 
   const data = new Dataset();
@@ -34,7 +34,7 @@ export function generate(options: Partial<Options> = {}) {
   data.add('registration.status', { code: 'in_progress', name: '看診', seq: 2, enabled: true });
   data.add('registration.status', { code: 'done', name: '完診', seq: 3, enabled: true });
   const people = new People(data, random, ids, asOf);
-  const visits = new Visits(data, random, codes);
+  const visits = new Visits(data, random, codes, asOf);
   const scenarios = { ...addScenarios({ data, people, visits, codes, asOf }), ...addLegacy({ data, ids, codes, asOf }) };
 
   const fixed = data.tables['patients.patient'].length;
@@ -54,7 +54,11 @@ const COMMON: Pick<VisitPlan, 'diagnoses' | 'orders'>[] = [
   { diagnoses: ['wound'], orders: [{ item: 'dressing' }, { item: 'patch' }] },
   { diagnoses: ['backPain'], orders: [] },
 ];
+const TODDLER: typeof COMMON = [{ diagnoses: ['cold'], orders: [{ item: 'syrup' }] }, { diagnoses: ['wound'], orders: [{ item: 'dressing' }, { item: 'patch' }] }];
 const SELF_PAID = [[{ item: 'laser' }], [{ item: 'vitamin' }], [{ item: 'certificate' }]] satisfies VisitPlan['orders'][];
+const ADULT_ITEMS = new Set(['sleep', 'laser', 'vitamin']);
+/** 助眠藥、雷射與維他命只給成人；挑剩下的。 */
+const suitable = (orders: VisitPlan['orders'], age: number) => age >= 18 || !orders?.some((order) => ADULT_ITEMS.has(order.item));
 
 /** 隨機的病人：約兩成有慢性病，其他的在這四個月來 1 到 4 次，其中約一成五是純自費。 */
 function addRandomPatient(people: People, visits: Visits, random: Random, asOf: string): void {
@@ -75,8 +79,10 @@ function addRandomPatient(people: People, visits: Visits, random: Random, asOf: 
   const count = random.int(1, 4);
   for (let nth = 0; nth < count; nth++) {
     // 每次至少隔 14 天，同一位病人不會兩次排在同一天。
-    const plan = { patient, date: openDay(addDays(asOf, -((count - nth) * 27 - random.int(0, 12)))), firstVisit: nth === 0 };
-    if (random.chance(0.15)) visits.add({ ...plan, payer: 'self', diagnoses: ['dermatitis'], orders: random.pick(SELF_PAID) });
-    else visits.add({ ...plan, ...random.pick(COMMON), vitals: random.chance(0.3) });
+    const plan = { patient, date: openDay(addDays(asOf, -((count - nth) * 27 - random.int(0, 12)))) };
+    const age = ageOn(patient.birth, plan.date);
+    const common = age < 3 ? TODDLER : COMMON.filter(({ orders }) => suitable(orders, age));
+    if (random.chance(0.15)) visits.add({ ...plan, payer: 'self', diagnoses: ['dermatitis'], orders: random.pick(SELF_PAID.filter((orders) => suitable(orders, age))) });
+    else visits.add({ ...plan, ...random.pick(common), vitals: random.chance(0.3) });
   }
 }

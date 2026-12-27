@@ -148,6 +148,24 @@ export function problemsIn(tables: Tables, asOf: string): string[] {
   const links = tables['imports.link'];
   every('imports.source_row', '轉好了卻沒有對照，或沒轉好卻有', (row) => (row.state === 'linked') === links.some((link) => link.source_row_id === row.id));
   every('imports.link', '對照的那一筆在不在，和狀態不合', (row) => Boolean(byId[row.target_table as string]?.has(row.target_id as number)) === ['ok', 'conflict'].includes(row.state as string));
+  for (const link of links) {
+    const row = byId[link.target_table as string]?.get(link.target_id as number);
+    const source = find('imports.source_row', link.source_row_id)!;
+    const raw = source.raw as Record<string, unknown>;
+    const rawOf = (column: string) => raw[link.part ? `${link.part}.${column}` : column];
+    if (!link.base) report('imports.link', link, '沒有上次轉入的內容');
+    if (!row || !link.base) continue;
+    for (const [column, mark] of Object.entries(row.review ?? {})) {
+      if (rawOf(column) !== mark.raw) report('imports.link', link, `待確認的原文和來源不一樣：${column}`);
+      if ((link.base as Record<string, unknown>)[column] === row[column] && mark.resolved_at) report('imports.link', link, `補正過的 ${column} 和上次轉入的一樣`);
+    }
+    const changed = SPEC[link.target_table as string]!.map((field) => field.column)
+      .filter((column) => ((link.base as Record<string, unknown>)[column] ?? null) !== row[column] && !row.review?.[column]?.resolved_at);
+    if ((link.state === 'conflict') !== changed.length > 0) report('imports.link', link, '兩邊都改過的標記，和內容對不上');
+    if (link.state === 'conflict' && changed.some((column) => rawOf(column) === (link.base as Record<string, unknown>)[column])) report('imports.link', link, '標了兩邊都改過，來源卻沒有改');
+  }
+  every('imports.source_row', '還有沒轉完的欄位，原始內容裡卻沒有', (row) => Object.keys(row.unresolved ?? {}).every((column) => column in (row.raw as object)));
+  every('imports.source_row', '最後讀到的那一輪不對', (row) => (find('imports.run', row.last_run_id)!.finished_at === null) === (row.missing_since !== null));
   const linkedTo = new Set(links.map((link) => `${link.target_table} ${link.target_id}`));
   for (const table of Object.keys(SPEC)) for (const row of rowsOf(table)) if (row.imported !== linkedTo.has(`${table} ${row.id}`)) report(table, row, '轉入的沒有對照，或不是轉入的卻有');
 
@@ -178,6 +196,10 @@ export function problemsIn(tables: Tables, asOf: string): string[] {
   every('orders.order_item', '不是藥品卻有調劑方式', (row) => row.kind === 'drug' || row.dispense_by === null || row.imported);
   every('orders.order_item', '交付卻沒有處方箋', (row) => row.dispense_by !== 'external' || row.prescription_id !== null || row.imported);
   every('orders.order_item', '處方箋不是同一次就診開的', (row) => row.prescription_id === null || find('orders.prescription', row.prescription_id)!.visit_id === row.visit_id);
+  every('orders.order_item', '療程是別的病人的，或開在這一項之後', (row) => {
+    const course = find('orders.course', row.course_id);
+    return !course || (course.patient_id === row.patient_id && inOrder(course.visit_date, row.visit_date));
+  });
   every('orders.order_item', '天數不是 1 到 999', (row) => row.days === null || ((row.days as number) >= 1 && (row.days as number) <= 999));
   every('orders.order_item', '管制藥品沒有開立人的執照號碼', (row) => row.controlled_level === null || row.prescriber_license !== null);
   unique('orders.order_item', '處方的順序重複', (row) => [row.visit_id, row.seq]);
@@ -186,6 +208,7 @@ export function problemsIn(tables: Tables, asOf: string): string[] {
   every('orders.execution', '結束早於開始', (row) => inOrder(row.started_at, row.ended_at));
   every('orders.execution', '做的處方是別的病人的', (row) => find('orders.order_item', row.order_item_id)!.patient_id === row.patient_id);
   every('orders.dispensing', '領的處方是別的病人的', (row) => row.order_item_id === null || find('orders.order_item', row.order_item_id)!.patient_id === row.patient_id);
+  every('orders.dispensing', '處方箋和那項處方的不一樣', (row) => row.order_item_id === null || find('orders.order_item', row.order_item_id)!.prescription_id === row.prescription_id);
   every('orders.dispensing', '有時刻卻沒有日期', (row) => row.dispensed_time === null || row.dispensed_on !== null);
   every('orders.dispensing', '領的次數超過可調劑次數', (row) => (row.nth as number) >= 1 && (row.nth as number) <= ((find('orders.prescription', row.prescription_id)?.times as number | undefined) ?? 1));
   unique('orders.dispensing', '同一項的同一次領兩遍', (row) => (row.order_item_id === null ? null : [row.order_item_id, row.nth]));
@@ -203,5 +226,60 @@ export function problemsIn(tables: Tables, asOf: string): string[] {
   every('billing.payment', '不是押金卻有退還的內容', (row) => row.kind === 'deposit' || [row.refunded_on, row.refunded_time, row.refund_method, row.refunded_by].every((value) => value === null));
   every('billing.payment', '沒有退還日期卻有其他退還的內容', (row) => row.refunded_on !== null || [row.refunded_time, row.refund_method, row.refunded_by].every((value) => value === null));
   every('billing.payment', '退還早於收款', (row) => inOrder(row.paid_on, row.refunded_on));
+
+  // 資料庫不擋，但看起來要合理：舊資料本來就有缺漏，不看
+  const everyNew: typeof every = (table, what, holds) => every(table, what, (row) => row.imported || holds(row));
+  const minutes = (time: unknown) => Date.parse(time as string) / 60_000;
+  const isStaff = (id: unknown, ...roles: string[]) => id === null || roles.includes(find('accounts.staff', id)!.role as string);
+  const ageAt = (patient: unknown, date: unknown) => {
+    const birth = find('patients.patient', patient)!.birth_date as string;
+    return Number((date as string).slice(0, 4)) - Number(birth.slice(0, 4)) - ((date as string).slice(5) < birth.slice(5) ? 1 : 0);
+  };
+  everyNew('registration.registration', '掛號時間在未來或晚於看診日', (row) => String(row.registered_at).slice(0, 10) <= asOf && String(row.registered_at).slice(0, 10) <= (row.visit_date as string));
+  everyNew('registration.registration', '初診的標記不對', (row) => row.first_visit === !tables['registration.registration'].some((other) => other.patient_id === row.patient_id && other.id < row.id));
+  everyNew('registration.registration', '掛號的醫師不是醫師', (row) => isStaff(row.doctor_id, 'doctor'));
+  everyNew('visits.visit', '看診的醫師不是醫師', (row) => isStaff(row.doctor_id, 'doctor'));
+  everyNew('visits.visit', '開始看診早於掛號', (row) => row.started_at === null || minutes(registrationOf(row).registered_at) <= minutes(row.started_at));
+  for (const who of ['patient_id', 'doctor_id'] as const) {
+    const last = new Map<unknown, number>();
+    const seen = tables['visits.visit'].filter((row) => !row.imported && row.started_at !== null).sort((a, b) => minutes(a.started_at) - minutes(b.started_at));
+    for (const row of seen) {
+      if (minutes(row.started_at) < (last.get(row[who]) ?? 0)) report('visits.visit', row, `${who} 同時有兩次看診`);
+      last.set(row[who], row.completed_at === null ? Infinity : minutes(row.completed_at));
+    }
+  }
+  everyNew('visits.visit', '身高體重和年齡不合', (row) => row.weight_kg === null || (ageAt(row.patient_id, row.visit_date) < 12 ? Number(row.weight_kg) < 45 && Number(row.height_cm) < 150 : Number(row.weight_kg) > 30));
+  everyNew('visits.visit', '身分和病人的特殊身分不合', (row) => {
+    if (row.identity_code === null) return true;
+    const own = tables['patients.special_status'].filter((status) => status.patient_id === row.patient_id && status.kind === '健保身分').map((status) => status.code);
+    return own.length ? own.includes(row.identity_code) : row.identity_code === tables['codes.term'].find((term) => term.kind === 'identity' && term.name === '一般')!.code;
+  });
+  everyNew('visits.visit', '復健的科別不對', (row) => row.department_code === null || (row.copay_code === 'D20') === (row.department_code === tables['codes.term'].find((term) => term.name === '虛構復健科')!.code));
+  everyNew('orders.order_item', '年齡不適合這個品項', (row) => {
+    const age = ageAt(row.patient_id, row.visit_date);
+    return (age >= 18 || (row.controlled_level === null && !/雷射|維他命/.test(row.name as string))) && (age >= 3 || !['顆'].includes(row.unit as string));
+  });
+  everyNew('orders.prescription', '一般處方箋的期限不是 3 天', (row) => row.kind !== 'general' || Date.parse(row.valid_to as string) - Date.parse(row.visit_date as string) === 2 * 86_400_000);
+  everyNew('orders.execution', '做的人和項目不合', (row) => {
+    const name = find('orders.order_item', row.order_item_id)!.name as string;
+    return isStaff(row.staff_id, name.includes('換藥') ? 'nurse' : name.includes('物理治療') ? 'therapist' : 'doctor');
+  });
+  everyNew('orders.execution', '做的時間不在那次就診當天，或早於看診', (row) => String(row.ended_at).startsWith(row.visit_date as string) && minutes(row.started_at) >= minutes(find('visits.visit', row.visit_id)!.started_at));
+  everyNew('orders.dispensing', '發的量或天數和處方不一樣', (row) => {
+    const order = find('orders.order_item', row.order_item_id);
+    return !order || (order.total === row.quantity && order.days === row.days);
+  });
+  everyNew('orders.dispensing', '發藥的時間早於完診，或在未來', (row) => {
+    if (row.dispensed_on === null || row.visit_id === null) return true;
+    return minutes(`${row.dispensed_on}T${row.dispensed_time}:00+08:00`) >= minutes(find('visits.visit', row.visit_id)!.completed_at) && inOrder(row.dispensed_on, asOf);
+  });
+  everyNew('orders.dispensing', '調劑的人不是藥師', (row) => isStaff(row.pharmacist_id, 'pharmacist'));
+  everyNew('billing.charge', '金額不是單價乘數量', (row) => Math.abs(Number(row.unit_price) * Number(row.quantity) - Number(row.amount)) < 1e-6);
+  unique('billing.charge', '同一種部分負擔收了兩次', (row) => (row.imported || !String(row.kind).startsWith('copay') ? null : [row.visit_id, row.name]));
+  everyNew('billing.payment', '收款早於看診日，或收退款在未來', (row) => inOrder(row.visit_date, row.paid_on) && inOrder(row.paid_on, asOf) && inOrder(row.refunded_on, asOf));
+  every('patients.patient_number', '證號的性別碼和性別不合', (row) => {
+    const { sex } = find('patients.patient', row.patient_id)!;
+    return !['national_id', 'resident_id'].includes(row.kind as string) || (sex === 'female' ? '29' : '18').includes(String(row.value)[1]!);
+  });
   return problems;
 }

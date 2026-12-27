@@ -25,7 +25,7 @@ interface ItemDefinition {
   disabled?: boolean;
 }
 
-/** 院所的品項。用量固定，所以每一種組合的藥費都算得出來（寫在 visit-plans.ts）。 */
+/** 院所的品項。用量固定，所以每一種組合的藥費都算得出來，沒有要靠進位才分得出級距的。 */
 const ITEM_DEFINITIONS = {
   fever: { kind: 'drug', name: '虛構退燒錠', unit: '顆', nhiPrice: '1.5', dose: '1', frequency: 'TID', route: 'PO', days: 3, total: '9' },
   cough: { kind: 'drug', name: '虛構止咳錠', unit: '顆', nhiPrice: '2.2', dose: '1', frequency: 'TID', route: 'PO', days: 3, total: '9' },
@@ -34,7 +34,7 @@ const ITEM_DEFINITIONS = {
   hundredOne: { kind: 'drug', name: '虛構止瀉錠', unit: '顆', nhiPrice: '10.1', dose: '1', frequency: 'BID', route: 'PO', days: 5, total: '10' },
   allergy: { kind: 'drug', name: '虛構止癢錠', unit: '顆', nhiPrice: '9.5', dose: '1', frequency: 'QD', route: 'PO', days: 7, total: '7' },
   ointment: { kind: 'drug', name: '虛構藥膏', unit: '條', nhiPrice: '68', dose: '1', frequency: 'BID', route: 'EXT', days: 7, total: '1' },
-  costly: { kind: 'drug', name: '虛構高價膠囊', unit: '顆', nhiPrice: '62.25', dose: '1', frequency: 'BID', route: 'PO', days: 14, total: '28' },
+  costly: { kind: 'drug', name: '虛構高價膠囊', unit: '顆', nhiPrice: '72.5', dose: '1', frequency: 'BID', route: 'PO', days: 7, total: '14' },
   pressure: { kind: 'drug', name: '虛構降壓錠', unit: '顆', nhiPrice: '3.65', dose: '1', frequency: 'QD', route: 'PO', days: 28, total: '28' },
   sugar: { kind: 'drug', name: '虛構降糖錠', unit: '顆', nhiPrice: '2.1', dose: '1', frequency: 'BID', route: 'PO', days: 28, total: '56' },
   sleep: { kind: 'drug', name: '虛構助眠錠', unit: '顆', nhiPrice: '2.5', dose: '1', frequency: 'HS', route: 'PO', days: 7, total: '7', controlledLevel: 4 },
@@ -115,7 +115,7 @@ export interface Codes {
 
 export function addCodes(data: Dataset, asOf: string, nationalId: (sex: 'male' | 'female') => string): Codes {
   const staff = (name: string, role: string, sex: 'male' | 'female', more: Values<'accounts.staff'> = {}) =>
-    data.add('accounts.staff', { name, role, national_id: nationalId(sex), start_date: '2020-01-01', ...more }).id;
+    data.add('accounts.staff', { name, role, national_id: nationalId(sex), start_date: '2010-01-01', ...more }).id;
   const doctors = [
     staff('虛構醫師甲', 'doctor', 'male', { controlled_license: 'FK-LICENSE-01' }),
     staff('虛構醫師乙', 'doctor', 'female', { controlled_license: 'FK-LICENSE-02' }),

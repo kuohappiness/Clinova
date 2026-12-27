@@ -2,7 +2,7 @@
 import { BENEFIT, DEPARTMENT, FEES, HOSPITAL, IDENTITY } from './codes.ts';
 import type { Codes, DiagnosisKey, Item, ItemKey } from './codes.ts';
 import { addDays, ageOn, timestamp, clock } from './dates.ts';
-import type { Dataset } from './dataset.ts';
+import type { Dataset, Values } from './dataset.ts';
 import { decimal, format, multiply, sum } from './decimal.ts';
 import type { Decimal } from './decimal.ts';
 import type { Person } from './people.ts';
@@ -17,6 +17,12 @@ const EMERGENCY_COPAY = 150;
 export function drugCopay(cost: Decimal): number {
   const hundreds = Number((cost + decimal(100) - 1n) / decimal(100));
   return Math.min(Math.max(hundreds - 1, 0) * 20, 200);
+}
+
+/** 量測照年齡給：小朋友不會有大人的身高體重。 */
+function vitals(age: number): Values<'visits.visit'> {
+  if (age >= 15) return { weight_kg: '60.5', height_cm: '165', temperature_c: '36.7', systolic: 128, diastolic: 82, pulse: 72 };
+  return { weight_kg: String(8 + age * 2.5), height_cm: String(76 + age * 6), temperature_c: '36.9', systolic: 95, diastolic: 60, pulse: 100 };
 }
 
 export type Session = 'morning' | 'afternoon' | 'evening';
@@ -45,13 +51,12 @@ export interface VisitPlan {
   payer?: 'nhi' | 'self';
   stage?: 'waiting' | 'in_progress' | 'undelivered' | 'done';
   session?: Session;
-  /** 看診中加開的純自費：不排序號。 */
-  walkIn?: boolean;
+  /** 看診中加開的純自費：同一位醫師接著看，不給序號。 */
+  addedTo?: VisitResult;
   diagnoses?: DiagnosisKey[];
   orders?: OrderPlan[];
   copay?: CopayKind;
   severe?: boolean;
-  firstVisit?: boolean;
   referredTo?: boolean;
   /** 照之前開的處方再領一次藥，或再做一次療程；這一次沒有新的處方。 */
   refill?: VisitResult;
@@ -82,6 +87,9 @@ interface VisitKey {
 
 export interface VisitResult {
   key: VisitKey;
+  session: Session;
+  /** 第幾位醫師。 */
+  doctorIndex: number;
   orders: PlacedOrder[];
   /** 這張處方領過幾次。 */
   timesDispensed: number;
@@ -91,12 +99,15 @@ export class Visits {
   #data: Dataset;
   #random: Random;
   #codes: Codes;
+  #asOf: string;
   #queues = new Map<string, number>();
+  #seen = new Set<number>();
 
-  constructor(data: Dataset, random: Random, codes: Codes) {
+  constructor(data: Dataset, random: Random, codes: Codes, asOf: string) {
     this.#data = data;
     this.#random = random;
     this.#codes = codes;
+    this.#asOf = asOf;
   }
 
   add(plan: VisitPlan): VisitResult {
@@ -105,23 +116,25 @@ export class Visits {
     const { patient, date } = plan;
     const payer = plan.payer ?? 'nhi';
     const stage = plan.stage ?? 'done';
-    const doctorIndex = random.int(0, this.#codes.staff.doctors.length - 1);
+    const doctorIndex = plan.addedTo?.doctorIndex ?? random.int(0, this.#codes.staff.doctors.length - 1);
     const doctor = this.#codes.staff.doctors[doctorIndex]!;
     const room = String(doctorIndex + 1);
-    const session = plan.session ?? random.pick(['morning', 'afternoon', 'evening'] as const);
+    const session = plan.addedTo?.session ?? plan.session ?? random.pick(['morning', 'afternoon', 'evening'] as const);
     const queueKey = `${date} ${session} ${room}`;
-    const turn = (this.#queues.get(queueKey) ?? 0) + (plan.walkIn ? 0 : 1);
+    const turn = (this.#queues.get(queueKey) ?? 0) + 1;
     this.#queues.set(queueKey, turn);
-    const arrived = SESSION_START[session] + turn * 6;
-    const started = arrived + 10;
+    // 一位醫師每 6 分鐘看一位，看 5 分鐘。
+    const started = SESSION_START[session] + 10 + turn * 6;
+    const arrived = plan.addedTo ? started - 1 : started - 10;
     const completed = started + 5;
     const hasStarted = stage !== 'waiting';
     const isDone = stage === 'done' || stage === 'undelivered';
 
     const registration = data.add('registration.registration', {
-      patient_id: patient.id, payer, visit_date: date, session, room, doctor_id: doctor, queue_no: plan.walkIn ? null : turn, first_visit: plan.firstVisit ?? false,
-      status: isDone ? 'done' : stage, registered_at: timestamp(date, arrived),
+      patient_id: patient.id, payer, visit_date: date, session, room, doctor_id: doctor, queue_no: plan.addedTo ? null : turn, first_visit: !this.#seen.has(patient.id),
+      status: isDone ? 'done' : stage, registered_at: timestamp(date > this.#asOf ? this.#asOf : date, arrived),
     });
+    this.#seen.add(patient.id);
     const diagnoses = plan.diagnoses ?? [];
     const visit = data.add('visits.visit', {
       registration_id: registration.id, patient_id: patient.id, payer, visit_date: date,
@@ -130,11 +143,11 @@ export class Visits {
         examination: isDone ? '虛構檢查所見\n沒有異常' : null, treatment_note: isDone ? '虛構診療說明' : null,
       }),
       ...(isDone && { completed_at: timestamp(date, completed), referred_to: plan.referredTo ? HOSPITAL : null }),
-      ...(plan.vitals && { weight_kg: '60.5', height_cm: '165', temperature_c: '36.7', systolic: 128, diastolic: 82, pulse: 72 }),
+      ...(plan.vitals && vitals(ageOn(patient.birth, date))),
       referred_from: plan.copay === 'referral' || plan.copay === 'return' ? HOSPITAL : null,
     });
     const key: VisitKey = { visit_id: visit.id, patient_id: patient.id, payer, visit_date: date };
-    const result: VisitResult = { key, orders: [], timesDispensed: 0 };
+    const result: VisitResult = { key, session, doctorIndex, orders: [], timesDispensed: 0 };
     if (plan.deposit) {
       const { amount, refund } = plan.deposit;
       this.#pay(key, 'deposit', amount, plan.method ?? 'cash', date, arrived + 2, refund && {
@@ -177,13 +190,16 @@ export class Visits {
       const { nurse, therapist } = this.#codes.staff;
       const staff_id = { doctor, nurse, therapist }[order.item.performer ?? 'doctor'];
       return data.add('orders.execution', {
-        ...key, order_item_id: order.id, staff_id, started_at: timestamp(date, completed + 5), ended_at: timestamp(date, completed + 25), procedure_code: order.item.procedureCode ?? null,
+        ...key, order_item_id: order.id, staff_id, ...(staff_id === doctor
+          ? { started_at: timestamp(date, started + 1), ended_at: timestamp(date, completed) }
+          : { started_at: timestamp(date, completed + 5), ended_at: timestamp(date, completed + 25) }),
+        procedure_code: order.item.procedureCode ?? null,
         note: order.item.procedureCode ? '虛構手術備註' : null,
       });
     };
 
     const isRepeat = Boolean(plan.refill ?? plan.courseOf);
-    if (!isRepeat && !plan.walkIn) {
+    if (!isRepeat && !plan.addedTo) {
       const fee = patient.registrationFee ?? REGISTRATION_FEE;
       if (fee) charge('self', '掛號費', '掛號費', String(fee), '1');
     }

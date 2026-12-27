@@ -16,6 +16,9 @@ interface Origin {
   origin?: 'created' | 'paired';
   state?: 'ok' | 'conflict';
 }
+/** 來源的欄名：同一列分成好幾部分時，前面加上是哪一部分。 */
+const rawKey = (part: string | undefined, column: string) => (part ? `${part}.${column}` : column);
+
 /** 待確認的欄位：[原本的內容, 原因]。 */
 type Missing = Record<string, [raw: string, reason: string]>;
 
@@ -23,9 +26,9 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
   const daysAgo = (days: number) => openDay(addDays(asOf, -days));
   const doctor = codes.staff.doctors[0]!;
   const { fever } = codes.items;
-  // 第一輪中途停掉，第二輪才做完。
-  data.add('imports.run', { source: SOURCE, counts: {} });
-  const run = data.add('imports.run', { source: SOURCE, finished_at: `${daysAgo(1)}T23:30:00+08:00`, counts: {} });
+  // 第一輪讀到一半停掉，第二輪才做完。
+  const stopped = data.add('imports.run', { source: SOURCE, counts: {} });
+  const run = data.add('imports.run', { source: SOURCE, finished_at: `${daysAgo(2)}T23:30:00+08:00`, counts: {} });
 
   const sourceRow = (from: string, { raw, ...values }: Omit<Values<'imports.source_row'>, 'raw'> & { raw?: Record<string, unknown> }) => {
     const [source_table, source_key] = from.split('/') as [string, string];
@@ -38,7 +41,11 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
     const row = data.add(table, values, { imported: true, review });
     const source = linked.get(from.from) ?? sourceRow(from.from, { state: 'linked' });
     linked.set(from.from, source);
-    Object.assign(source.raw as object, from.raw, Object.fromEntries(Object.entries(missing).map(([column, [raw]]) => [`舊 ${table}.${column}`, raw])));
+    // 原始內容放整列：有值的照抄，待確認的放看不懂的原文；連到別筆的編號是這邊才有的，不放。
+    const original = Object.entries({ ...values, ...Object.fromEntries(Object.entries(missing).map(([column, [raw]]) => [column, raw])) })
+      .filter(([column, value]) => value !== null && (column in missing || !/_(?:id|ref|by)$/.test(column)))
+      .map(([column, value]) => [rawKey(from.part, column), value]);
+    Object.assign(source.raw as object, Object.fromEntries(original), from.raw);
     if (from.unresolved) source.unresolved = from.unresolved;
     data.add('imports.link', {
       source_row_id: source.id, target_table: table, part: from.part ?? '', target_id: row.id, origin: from.origin ?? 'created', state: from.state ?? 'ok', base: { ...values },
@@ -59,12 +66,16 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
   // U+E000 是自行造字的區域，沒有那台電腦的字型就顯示不出來。
   const unreadableName = patient('3', { name: '虛構\ue000' }, { name: ['虛構\ue000', '有字顯示不出來'] });
   const missingNameAndSex = patient('4', { name: null, sex: null }, { name: ['', '來源是空的'], sex: ['9', '看不懂的代碼'] });
-  const corrected = patient('5', { birth_date: '1966-06-06' });
-  corrected.review = { birth_date: { raw: '055.06.31', reason: '日期不存在', resolved_at: `${daysAgo(2)}T10:00:00+08:00` } };
-  const changedHere = patient('6', { memo: '舊的備註' }, {}, { state: 'conflict' });
-  changedHere.memo = '兩邊都改過的備註';
+  // 轉入時生日空白，後來有人補上：原文與上次轉入的內容（base）都不變。
+  const corrected = patient('5', { birth_date: null }, { birth_date: ['055.06.31', '日期不存在'] });
+  corrected.birth_date = '1966-06-06';
+  corrected.review!.birth_date!.resolved_at = `${daysAgo(1)}T10:00:00+08:00`;
+  // 上次轉入之後，來源和這邊各改了一次：三個地方的內容都不同。
+  const changedHere = patient('6', { memo: '上次轉入的備註' }, {}, { state: 'conflict', raw: { memo: '來源改過的備註' } });
+  changedHere.memo = '這邊改過的備註';
   patient('7', { sex: 'other' }, {}, { origin: 'paired' });
-  linked.get('舊病人/7')!.missing_since = `${daysAgo(1)}T23:30:00+08:00`;
+  // 第一輪還在，第二輪就找不到了。
+  Object.assign(linked.get('舊病人/7')!, { last_run_id: stopped.id, missing_since: run.finished_at });
   const sharedId = ids.next('male');
   const pair = [patient('8', { name: '虛構同號甲', birth_date: '1950-05-05' }), patient('9', { name: '虛構同號乙', birth_date: '1985-08-08' })];
   pair.forEach((row, index) => add('patients.patient_number', { patient_id: row.id, kind: 'national_id', value: sharedId }, { from: `舊病人/${8 + index}`, part: '證號' }));
@@ -92,7 +103,8 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
   };
 
   // 能缺的都缺的那一次
-  const oldDay = daysAgo(400);
+  // 用 ICD-9 的年代。
+  const oldDay = '2015-03-04';
   const gaps = visit('1', missingBirth, 'nhi', oldDay, false, { copay_code: 'D12' }, { doctor_id: ['ZZ', '找不到這位醫師'] });
   add('visits.diagnosis', { visit_id: gaps.visit_id, seq: 1, code: '4019', name: '原發性高血壓' }, { from: '舊就診/1', part: '診斷 1' }, { code_kind: ['', '分不出是哪一種診斷碼'] });
   add('visits.diagnosis', { visit_id: gaps.visit_id, seq: 2 }, { from: '舊就診/1', part: '診斷 2' }, { code: ['??', '看不懂'], name: ['', '來源是空的'] });
@@ -114,10 +126,10 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
   }, { from: '舊收款/2' }, { refunded_on: ['', '不知道有沒有退'] });
 
   // 純自費的那一筆帶著健保才有的內容：不默默改掉，原本的值留在待確認。
-  const selfPaid = visit('2', impossibleBirth, 'self', daysAgo(380), true, {}, { department_code: ['99', '純自費不應該有科別'], copay_code: ['X9', '純自費不應該有部分負擔代號'] });
+  const selfPaid = visit('2', impossibleBirth, 'self', '2015-04-08', true, {}, { department_code: ['99', '純自費不應該有科別'], copay_code: ['X9', '純自費不應該有部分負擔代號'] });
   add('orders.order_item', { ...selfPaid, seq: 1, kind: 'drug', name: fever.name, total: '3', prescriber_id: doctor }, { from: '舊處方/2' }, { funding: ['健保', '純自費的就診不應該有健保項目'] });
   // 內容完整的一次；費用沒有逐項，各存一筆合計，單價空白。
-  const whole = visit('3', unreadableName, 'nhi', daysAgo(370), true, { copay_code: 'D12' });
+  const whole = visit('3', unreadableName, 'nhi', '2015-05-06', true, { copay_code: 'D12' });
   add('visits.diagnosis', { visit_id: whole.visit_id, seq: 1, code_kind: 'icd9cm', code: '4019', name: '原發性高血壓' }, { from: '舊就診/3', part: '診斷 1' });
   const wholeOrder = add('orders.order_item', {
     ...whole, seq: 1, kind: 'drug', funding: 'nhi', local_item_id: fever.id, nhi_code: fever.nhiCode, name: fever.name, total: '9', days: 3, dispense_by: 'own', prescriber_id: doctor,
@@ -136,7 +148,7 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
   sourceRow('舊暫存/1', { state: 'skipped', reason: '決定不轉', raw: { 內容: { hex: 'fa40fe00' } } });
   // 這邊刪掉的：對照還在，那一筆已經不見了。
   for (const [key, state] of [['10', 'deleted_here'], ['11', 'deleted_here_changed']] as const) {
-    const { id } = sourceRow(`舊病人/${key}`, { state: 'linked' });
+    const { id } = sourceRow(`舊病人/${key}`, { state: 'linked', raw: { name: state === 'deleted_here' ? '虛構已刪除' : '虛構來源又改過' } });
     data.add('imports.link', { source_row_id: id, target_table: 'patients.patient', part: '', target_id: data.skipId('patients.patient'), origin: 'created', state, base: { name: '虛構已刪除' } });
   }
 
@@ -153,11 +165,15 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
   };
 }
 
-/** 每一種來源：讀到幾筆，四種狀態各幾筆。 */
+/** 每一種來源：讀到幾筆，四種狀態各幾筆；來源已經找不到的另外算在 missing，不算讀到。 */
 function countRows(rows: Tables['imports.source_row']): Record<string, Record<string, number>> {
   const counts: Record<string, Record<string, number>> = {};
   for (const row of rows) {
-    const count = (counts[row.source_table as string] ??= { read: 0, linked: 0, pending: 0, later: 0, skipped: 0 });
+    const count = (counts[row.source_table as string] ??= { read: 0, linked: 0, pending: 0, later: 0, skipped: 0, missing: 0 });
+    if (row.missing_since !== null) {
+      count.missing! += 1;
+      continue;
+    }
     count.read! += 1;
     count[row.state as string]! += 1;
   }

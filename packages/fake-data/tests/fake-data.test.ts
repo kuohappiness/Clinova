@@ -26,7 +26,7 @@ test('每一列都合規格，也沒有違反規則', () => {
 });
 
 test.each([
-  { seed: 0 }, { seed: 7, patients: 300 }, { seed: 4294967295 }, { patients: 1000 }, { patients: 1000, seed: 5 },
+  { seed: 0 }, { patients: 52 }, { seed: 7, patients: 300 }, { seed: 4294967295 }, { patients: 1000 }, { patients: 1000, seed: 5 },
   // 星期天、閏日、跨年
   { asOf: '2026-12-27' }, { asOf: '2028-02-29' }, { asOf: '2027-01-01', seed: 5 },
 ])('別的設定也合規格：%o', (options) => {
@@ -97,9 +97,11 @@ test('代碼檔的列數對得上', () => {
 test('轉入的筆數加得起來', () => {
   const [stopped, finished] = data.tables['imports.run'];
   expect(stopped!.finished_at).toBeNull();
-  const counts = Object.values(finished!.counts as Record<string, Record<'read' | 'linked' | 'pending' | 'later' | 'skipped', number>>);
+  const counts = Object.values(finished!.counts as Record<string, Record<'read' | 'linked' | 'pending' | 'later' | 'skipped' | 'missing', number>>);
   for (const count of counts) expect(count.linked + count.pending + count.later + count.skipped).toBe(count.read);
-  expect(counts.reduce((sum, count) => sum + count.read, 0)).toBe(data.tables['imports.source_row'].length);
+  const rows = data.tables['imports.source_row'];
+  const total = (key: 'read' | 'missing') => counts.reduce((sum, count) => sum + count[key], 0);
+  expect([total('read'), total('missing')]).toEqual([rows.length - 1, 1]);
 });
 
 /** 身分證字號的檢查碼，照字母對照表算；和產生程式各寫各的。 */

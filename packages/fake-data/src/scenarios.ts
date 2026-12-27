@@ -16,9 +16,9 @@ type Diagnoses = NonNullable<VisitPlan['diagnoses']>;
 const DAYS_PER_REFILL = 26;
 
 export function addScenarios({ data, people, visits, codes, asOf }: { data: Dataset; people: People; visits: Visits; codes: Codes; asOf: string }) {
-  const daysAgo = (days: number) => (days > 0 ? openDay(addDays(asOf, -days)) : addDays(asOf, -days));
+  const daysAgo = (days: number) => (days > 0 ? openDay(addDays(asOf, -days)) : asOf);
   const scenario = (patient: Person, ...done: VisitResult[]): Scenario => ({ patient: patient.id, visits: done.map((visit) => visit.key.visit_id) });
-  const once = (patient: Person, days: number, plan: Omit<VisitPlan, 'patient' | 'date'>) => scenario(patient, visits.add({ patient, date: daysAgo(days), diagnoses: ['cold'], ...plan }));
+  const once = (patient: Person, days: number, plan: Partial<Omit<VisitPlan, 'patient'>>) => scenario(patient, visits.add({ patient, date: daysAgo(days), diagnoses: ['cold'], ...plan }));
   const cold: Orders = [{ item: 'fever' }, { item: 'cough' }];
 
   /** 連續處方：第一次來看診，之後每 26 天領一次。 */
@@ -38,7 +38,7 @@ export function addScenarios({ data, people, visits, codes, asOf }: { data: Data
 
   const result = {
     // 部分負擔
-    copayBasic: once(people.add({ age: 30 }), 30, { orders: cold, firstVisit: true, vitals: true }),
+    copayBasic: once(people.add({ age: 30 }), 30, { orders: cold, vitals: true }),
     drugCostExactly100: once(people.add({ age: 41 }), 28, { diagnoses: ['gastritis'], orders: [{ item: 'hundred' }] }),
     drugCost101: once(people.add({ age: 42 }), 27, { diagnoses: ['gastritis'], orders: [{ item: 'hundredOne' }] }),
     drugCostOver1000: once(people.add({ age: 55 }), 26, { diagnoses: ['dermatitis'], orders: [{ item: 'costly' }] }),
@@ -67,7 +67,8 @@ export function addScenarios({ data, people, visits, codes, asOf }: { data: Data
     nhiAndSelfSameDay: (() => {
       const patient = people.add({ age: 45 });
       const plan = { patient, date: daysAgo(16), session: 'morning' } as const;
-      return scenario(patient, visits.add({ ...plan, diagnoses: ['cold'], orders: cold }), visits.add({ ...plan, payer: 'self', walkIn: true, orders: [{ item: 'certificate' }] }));
+      const nhi = visits.add({ ...plan, diagnoses: ['cold'], orders: cold });
+      return scenario(patient, nhi, visits.add({ ...plan, payer: 'self', addedTo: nhi, orders: [{ item: 'certificate' }] }));
     })(),
 
     // 收費
@@ -78,7 +79,7 @@ export function addScenarios({ data, people, visits, codes, asOf }: { data: Data
       const patient = people.add({ age: 29 });
       const refunds = (['cash', 'card', 'transfer', 'other'] as const).map((method, index) => {
         const date = daysAgo(60 - index * 10);
-        return visits.add({ patient, date, diagnoses: ['cold'], orders: cold, deposit: { amount: 500, refund: { on: addDays(date, 3), method } } });
+        return visits.add({ patient, date, diagnoses: ['cold'], orders: cold, deposit: { amount: 500, refund: { on: openDay(addDays(date, 3)), method } } });
       });
       return scenario(patient, ...refunds);
     })(),
@@ -136,12 +137,12 @@ export function addScenarios({ data, people, visits, codes, asOf }: { data: Data
       return scenario(patient, visits.add({ patient, date: daysAgo(10), diagnoses: ['cold'], orders: cold }));
     })(),
 
-    // 當天與以後
+    // 當天與以後：照看診的順序排，候診的排在最後
+    undelivered: once(people.add({ age: 43 }), 0, { stage: 'undelivered', session: 'morning', orders: cold }),
+    inProgress: once(people.add({ age: 40 }), 0, { stage: 'in_progress', session: 'morning', vitals: true }),
     waiting: once(people.add({ age: 35 }), 0, { stage: 'waiting', session: 'morning' }),
     waitingWithDeposit: once(people.add({ age: 37 }), 0, { stage: 'waiting', session: 'morning', deposit: { amount: 500 } }),
-    inProgress: once(people.add({ age: 40 }), 0, { stage: 'in_progress', session: 'morning', vitals: true }),
-    undelivered: once(people.add({ age: 43 }), 0, { stage: 'undelivered', session: 'morning', orders: cold }),
-    booked: once(people.add({ age: 51 }), -7, { stage: 'waiting', session: 'afternoon' }),
+    booked: once(people.add({ age: 51 }), 0, { date: openDay(addDays(asOf, 7)), stage: 'waiting', session: 'afternoon' }),
 
     deletedVisit: (() => {
       const patient = people.add({ age: 32 });
