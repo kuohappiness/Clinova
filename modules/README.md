@@ -1,6 +1,6 @@
 # 模組
 
-掛號、看診、批價、列印這類功能，一個功能一個資料夾（[D-003](../docs/decisions/D-003.md) 第 4 點）。現在有帳號（`accounts`）、代碼檔（`codes`）、病人資料（`patients`）、掛號（`registration`）、看診（`visits`）與轉入（`imports`）：有資料表和幾個存檔的函式，代碼檔另外有[匯入](../docs/tasks/code-files.md)，都還沒有畫面。
+掛號、看診、批價、列印這類功能，一個功能一個資料夾（[D-003](../docs/decisions/D-003.md) 第 4 點）。現在有帳號（`accounts`）、代碼檔（`codes`）、病人資料（`patients`）、掛號（`registration`）、看診（`visits`）、處方與處置（`orders`）、批價（`billing`）與轉入（`imports`）：有資料表和幾個存檔的函式，代碼檔另外有[匯入](../docs/tasks/code-files.md)，都還沒有畫面。
 
 ## 一個模組的樣子
 
@@ -37,8 +37,10 @@ modules/<名稱>/
 - **程式的型別**：改完表跑 `pnpm test apps/server/tests/schema.test.ts -u`，重新產生 `src/server/tables.ts`。
 - **日期**：用 `asDay('2026-12-27')` 做，寫法不對當場丟錯；資料庫自己會把 `890101` 猜成 1989 年。巢狀讀取（`jsonArrayFrom` 這類）時，編號與金額先在 SQL 裡轉成文字；日期與金額彙整成陣列前先轉成 `date`、`numeric`。
 - **存檔**：都包在 `saveAs(db, { account, host }, …)` 裡，資料庫才知道是誰、哪台電腦；修改用 `updateRow`、刪除用 `deleteRow`，都帶著讀到的版本，有人先改過就丟 `ChangedError`。不直接用 `updateTable`、`deleteFrom`：漏了版本會蓋掉或刪掉別人先存的，`pnpm boundary` 會擋；真的要例外，在那一行寫 `version-ok: 理由`。
-- **掛號與改狀態**：走 `apps/server/src/visit-flow.ts` 的 `register`、`changeStatus`，空的就診與完診時間才會一起存。更正病人、日期、健保或純自費時只改掛號，就診由資料庫跟著改。
-- **查同一個人的資料**：合併過的病歷不搬動資料，要一起查的是哪幾份，由病人資料的模組用 `same_person_ids` 查好、從正門給（做 2-2 時開），別的模組拿編號查自己的表。
+- **掛號與改狀態**：走 `apps/server/src/visit-flow.ts` 的 `register`、`changeStatus`，空的就診與完診時間才會一起存。
+- **改到就診底下的任何東西**（病歷、診斷、處方、處方箋、療程、執行、調劑、費用）：包在同一個檔的 `saveVisit` 裡，先帶著讀到的版本占住那一筆就診，存完再檢查資料庫擋不到的規矩。沒走它的，程式看不出來：兩邊同時存會變成兩份。收付款例外，只看自己的版本。要動就診的都先鎖掛號、再動就診，新的流程照這個順序。
+- **更正與刪除**：更正病人、日期、健保或純自費用 `correctRegistration`，底下的由資料庫跟著改；刪一項處方用 `deleteOrderItem`（同一次存檔還要改別的，先刪，再拿它回傳的版本叫 `saveVisit`，不要放進 `saveVisit` 裡面），刪就診用 `deleteVisit`。連到別次就診的會先擋下，並列出是哪幾次。
+- **查同一個人的資料**：合併過的病歷不搬動資料，要一起查的是哪幾份，由主程式用病人資料模組的 `samePersonIds` 查好，別的模組拿編號查自己的表。
 - 升級檔裡不寫 `commit`、`set`；可以延後的限制，要延後時自己寫 `set constraints all deferred`。模組拿掉了，它的升級檔也不刪。
 - 事件、權限這類名稱寫成 `patients:changed`，不用句點，才不會被當成資料表擋下。
 - 新的模組要先排進 `apps/server/tests/schema-rules.ts` 的 `ORDER`。
