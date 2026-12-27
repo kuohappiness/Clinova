@@ -6,7 +6,8 @@
 //   4. 別的套件只能從它的正門（@clinova/<名稱>）用；只有 apps 可以從 @clinova/<名稱>/server、/web 接上模組。入口寫在 exports，模組只准開這三個。
 //   5. 自己的套件之間不能互相繞一圈。
 //   6. 資料表：每個模組只能用自己的 schema（和資料夾同名，- 換成 _）。程式與 .sql 裡出現別的模組的「schema.」就擋，apps/ 與 packages/ 也一樣；
-//      唯一的例外是 .sql 的外鍵（references 別的模組的表），方向由 apps/server/tests/schema.test.ts 照真的資料庫檢查。測試不管。
+//      唯一的例外是 .sql 的外鍵（references 別的模組的表），方向由 apps/server/tests/schema.test.ts 照真的資料庫檢查。
+//      測試與只給測試的套件（TEST_ONLY）不管；那些套件只能寫在 devDependencies，上線的程式用不到。
 // import() 的對象要直接寫成字串，檢查才看得到；require、createRequire 與 import.meta.glob 不准用。
 // 看不到的：import.meta.resolve、自己拼出來的路徑與資料表名稱、CSS 的 @import、一句 drop 好幾個時後面的 core、drop extension。平常用不到，審查時留意。
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -19,6 +20,8 @@ const SCOPE = '@clinova/';
 const LAYERS = { apps: ['apps', 'modules', 'packages'], modules: ['modules', 'packages'], packages: ['packages'] };
 const CODE = /\.[cm]?[jt]sx?$/;
 const SQL = /\.sql$/i;
+/** 只給測試與試用的套件：不連資料庫，或只連測試用的。 */
+const TEST_ONLY = new Set(['testing', 'fake-data']);
 const MODULE_ENTRIES = ['.', './server', './web'];
 const SKIP = new Set(['node_modules', 'dist', 'test-results', 'playwright-report']);
 
@@ -159,7 +162,9 @@ export function checkBoundaries(root) {
       // 換成別的名稱、連到資料夾的寫法會繞過下面照名稱的檢查。
       if (name.startsWith(SCOPE) ? version !== 'workspace:*' : !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) problems.push(`${self.where}  ${name} 的版本寫成 ${name.startsWith(SCOPE) ? 'workspace:*' : '確切的版本號'}，不用範圍、別名或路徑`);
     }
+    const isTestOnly = self.layer === 'packages' && TEST_ONLY.has(self.folder);
     for (const name of Object.keys(self.dependencies)) {
+      if (!isTestOnly && name.startsWith(SCOPE) && TEST_ONLY.has(name.slice(SCOPE.length))) problems.push(`${self.where}  只給測試的套件要寫在 devDependencies：${name}`);
       const target = packages.get(name);
       if (target && !LAYERS[self.layer].includes(target.layer)) problems.push(`${self.where}  ${self.layer} 不能用 ${target.layer}：${name}`);
     }
@@ -176,7 +181,7 @@ export function checkBoundaries(root) {
         const problem = importProblem(target, { self, path, packages });
         if (problem) problems.push(`${file}:${line}  ${problem}`);
       }
-      if (!isSource(insideOf(self, path))) continue;
+      if (isTestOnly || !isSource(insideOf(self, path))) continue;
       for (const { schema, line } of schemasInCode(path, readFileSync(path, 'utf8'), schemas)) problems.push(`${file}:${line}  用到別的模組的資料表：${schema}。要它的資料就用它的正門`);
     }
     for (const path of filesIn(self.dir, SQL)) {

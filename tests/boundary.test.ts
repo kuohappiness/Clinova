@@ -35,6 +35,8 @@ function check(changes: Record<string, string> = {}): string[] {
     'packages/database/migrations/0003-core.sql': "create function core.f() returns void language plpgsql as $$ begin execute 'alter table x add y bigint references patients.patient'; end $$;\n",
     'packages/shared/src/index.ts': 'export const b = 1;\n',
     'packages/testing/package.json': pkg('testing'),
+    'packages/fake-data/package.json': pkg('fake-data'),
+    'packages/fake-data/src/index.ts': "export const tables = { 'patients.patient': [] };\n",
     ...changes,
   };
   for (const [path, text] of Object.entries(files)) {
@@ -118,6 +120,7 @@ test.each([
     .map((sql): [string, Record<string, string>, string] => [`改連線的設定：${sql}`, migration(`${sql};`), `${sqlAt}升級檔不改連線的設定`]),
   ['升級檔放在不會跑的地方', { 'packages/shared/migrations/0006-x.sql': 'select 1;' }, 'packages/shared/migrations/0006-x.sql  這裡的 .sql 不會跑'],
   ['升級檔放錯資料夾', { 'modules/visits/src/0006-x.sql': 'select 1;' }, 'modules/visits/src/0006-x.sql  這裡的 .sql 不會跑'],
+  ['上線的程式用只給測試的套件', { 'packages/shared/package.json': pkg('shared', workspace('fake-data')) }, 'packages/shared/package.json  只給測試的套件要寫在 devDependencies：@clinova/fake-data'],
   ['升級檔改別的模組的表', migration('alter table patients.patient add x int;'), `${sqlAt}用到別的模組的資料表：patients。只有外鍵可以連過去`],
   ['升級檔加引號', migration('update "patients"."patient" set x = 1;'), `${sqlAt}用到別的模組的資料表：patients`],
   ['升級檔的函式讀別的模組', migration("create function visits.f() returns int language sql as $$ select id from patients.patient $$;"), `${sqlAt}用到別的模組的資料表：patients`],

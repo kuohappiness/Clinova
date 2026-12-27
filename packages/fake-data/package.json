@@ -1,0 +1,11 @@
+{
+  "name": "@clinova/fake-data",
+  "version": "0.0.0",
+  "description": "產生虛構的病人與就診資料，給測試與試用",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
