@@ -112,9 +112,10 @@ test.each([
   ['schema 用樣板字串給', query('db.withSchema(`patients`)'), queryAt],
   ['schema 加了 as', query("db.withSchema('patients' as 'patients')"), queryAt],
   ['用中括號叫 withSchema', query("db['withSchema']('patients')"), queryAt],
-  ['改共用的型別', migration('alter domain core.amount drop constraint amount_scale;'), `${sqlAt}不能改共用的 core`],
-  ['改跑過的紀錄', migration('delete from core.migration;'), `${sqlAt}不能改共用的 core`],
-  ['改連線的設定', migration("select 1; set timezone = 'UTC';"), `${sqlAt}升級檔不改連線的設定`],
+  ...['alter domain core.amount drop constraint amount_scale', 'alter table only core.migration add x int', 'drop function if exists core.touch()', 'drop schema core cascade', 'delete from core.migration', 'update core.migration set name = null', 'insert into core.migration values (1)', 'merge into core.migration using x on true when matched then delete', 'truncate core.migration', 'truncate table "core".migration']
+    .map((sql): [string, Record<string, string>, string] => [`改共用的 core：${sql}`, migration(`${sql};`), `${sqlAt}不能改共用的 core`]),
+  ...["set timezone = 'UTC'", "select 1; set local timezone = 'UTC'", "do $$ begin set timezone = 'UTC'; end $$", 'reset all', "select set_config('timezone', 'UTC', true)"]
+    .map((sql): [string, Record<string, string>, string] => [`改連線的設定：${sql}`, migration(`${sql};`), `${sqlAt}升級檔不改連線的設定`]),
   ['升級檔放在不會跑的地方', { 'packages/shared/migrations/0006-x.sql': 'select 1;' }, 'packages/shared/migrations/0006-x.sql  這裡的 .sql 不會跑'],
   ['升級檔放錯資料夾', { 'modules/visits/src/0006-x.sql': 'select 1;' }, 'modules/visits/src/0006-x.sql  這裡的 .sql 不會跑'],
   ['升級檔改別的模組的表', migration('alter table patients.patient add x int;'), `${sqlAt}用到別的模組的資料表：patients。只有外鍵可以連過去`],

@@ -6,7 +6,7 @@ export type Database = Kysely<Record<never, never>>;
 
 // 日期照資料庫給的 'YYYY-MM-DD' 原樣拿：pg 預設會轉成這台電腦時區的午夜，換了時區就差一天。
 // 編號（bigint）與數字（numeric）pg 本來就給文字，不經過會有誤差的小數；陣列要另外指定。
-// JSON 裡的管不到：巢狀讀取時，編號與金額在 SQL 裡先轉成文字。
+// 表裡的 core.* 欄位彙整成陣列前要先轉型（day::date、amount::numeric），不然拿到的是一串字。JSON 裡的管不到：巢狀讀取時，編號與金額在 SQL 裡先轉成文字。
 const TEXT_ARRAY = types.getTypeParser(1009 as never);
 const PARSERS = new Map<number, (value: string) => unknown>([
   [types.builtins.DATE, (value) => value],

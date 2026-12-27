@@ -8,7 +8,7 @@
 //   6. 資料表：每個模組只能用自己的 schema（和資料夾同名，- 換成 _）。程式與 .sql 裡出現別的模組的「schema.」就擋，apps/ 與 packages/ 也一樣；
 //      唯一的例外是 .sql 的外鍵（references 別的模組的表），方向由 apps/server/tests/schema.test.ts 照真的資料庫檢查。測試不管。
 // import() 的對象要直接寫成字串，檢查才看得到；require、createRequire 與 import.meta.glob 不准用。
-// 看不到的：import.meta.resolve、自己拼出來的路徑與資料表名稱、CSS 的 @import。平常用不到，審查時留意。
+// 看不到的：import.meta.resolve、自己拼出來的路徑與資料表名稱、CSS 的 @import、一句 drop 好幾個時後面的 core、drop extension。平常用不到，審查時留意。
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -118,11 +118,11 @@ export function sqlProblems(text, { own, schemas }) {
     }
   }
   if (own) {
-    const shared = /\b(?:(?:alter|drop)\s+\w+\s+(?:if\s+exists\s+)?|delete\s+from\s+|update\s+|insert\s+into\s+|truncate\s+(?:table\s+)?)"?core"?\s*\./gi;
+    const shared = /\b(?:(?:alter|drop)\s+(?:schema\s+(?:if\s+exists\s+)?"?core\b|\w+\s+(?:if\s+exists\s+)?(?:only\s+)?"?core"?\s*\.)|(?:delete\s+from|update|insert\s+into|merge\s+into|truncate(?:\s+table)?)\s+(?:only\s+)?"?core"?\s*\.)/gi;
     for (const match of sql.matchAll(shared)) add('不能改共用的 core', match);
   }
   // 全部的升級檔共用一條連線：設定會帶到後面的檔，一次跑完和分幾次跑的結果就不一樣。
-  for (const match of sql.matchAll(/(?:^|;)\s*set\s+(?!constraints\b)/gi)) add('升級檔不改連線的設定（set）', match);
+  for (const match of sql.matchAll(/(?<=(?:^|;|\bbegin\b)\s*)(?:set\s+(?!constraints\b)|reset\s)|\bset_config\s*\(/gi)) add('升級檔不改連線的設定（set）', match);
   for (const match of sql.matchAll(/\bsearch_path\b/gi)) add('不改 search_path：表名前面直接寫 schema', match);
   return found;
 }

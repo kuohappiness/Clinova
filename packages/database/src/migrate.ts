@@ -102,11 +102,12 @@ function findPending(ran: Ran[], migrations: Migration[]): Migration[] {
   return pending;
 }
 
-type DatabaseError = Error & { code?: string; schema?: string; table?: string; column?: string; constraint?: string; internalPosition?: string };
+type DatabaseError = Error & { code?: string; schema?: string; table?: string; column?: string; constraint?: string; internalPosition?: string; internalQuery?: string };
 
 /** 原文可能帶著資料的內容，只留代碼、位置與名稱；語法錯誤、名稱找不到這類（42 開頭）只講 SQL 本身，才附上原文。 */
-function describe({ code, schema, table, column, constraint, internalPosition, message }: DatabaseError, sql: string): string {
-  const line = internalPosition ? ` 第 ${sql.slice(0, Number(internalPosition)).split('\n').length} 行` : '';
-  const where = [schema && table && `${schema}.${table}`, column, constraint, code?.startsWith('42') && message].filter(Boolean);
+function describe({ code, schema, table, column, constraint, internalPosition, internalQuery, message }: DatabaseError, sql: string): string {
+  // 錯在函式或 do 裡面時，位置是從那一段算的，不是整個檔，就不寫行號。
+  const line = internalPosition && internalQuery === sql ? ` 第 ${sql.slice(0, Number(internalPosition)).split('\n').length} 行` : '';
+  const where = [schema && table && `${schema}.${table}`, column, constraint, code?.startsWith('42') && message, code === '0A000' && '升級檔裡不能寫 begin、commit、rollback、savepoint、select into'].filter(Boolean);
   return `${line}（${[code ?? '連線中斷', ...where].join('，')}）`;
 }

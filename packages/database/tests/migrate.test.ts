@@ -56,6 +56,11 @@ test('中間一個檔失敗：全部退回，說是哪一個檔、第幾行；�
   expect(await tables()).toEqual(['one', 'two']);
 });
 
+test('錯在 do 區塊裡面：不寫錯的行號', async () => {
+  write({ ...ONE, 'modules/visits/migrations/0002-two.sql': 'select 1;\n\ndo $$ begin\n  perform missing from one;\nend $$;' });
+  await expect(run()).rejects.toThrow('0002-two.sql（42703，column "missing" does not exist）');
+});
+
 test('失敗的說明不帶出資料的內容', async () => {
   write({ ...ONE, 'modules/visits/migrations/0002-two.sql': "alter table one add unique (n), add word text; insert into one values (77123); insert into one values (77123);" });
   const error = await run().catch((reason: Error) => reason) as Error;
@@ -104,7 +109,7 @@ test('只差換行的寫法不算改過', async () => {
 
 test.each(['commit;', 'rollback;', 'commit; begin;', 'do $$ begin commit; end $$;'])('升級檔想自己結束交易：拒絕，什麼都沒有存進去：%s', async (sql) => {
   write({ ...ONE, 'modules/visits/migrations/0002-two.sql': `create table two (n int); ${sql} create table three (n int);` });
-  await expect(run()).rejects.toThrow('資料庫升級失敗，全部退回：modules/visits/migrations/0002-two.sql');
+  await expect(run()).rejects.toThrow(/^資料庫升級失敗，全部退回：modules\/visits\/migrations\/0002-two\.sql（(?:0A000，升級檔裡不能寫 begin、commit|2D000)/);
   expect(await tables()).toEqual([]);
   write(TWO);
   expect(await run()).toHaveLength(2);

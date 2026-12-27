@@ -1,11 +1,12 @@
 import type { ColumnType, GeneratedAlways } from 'kysely';
 
 declare const DAY: unique symbol;
-/** 西元日期 'YYYY-MM-DD'。只能用 asDay 做：資料庫會把 '890101' 當成 1989 年、把帶時間的截掉，看不出寫錯。 */
+/** 西元日期 'YYYY-MM-DD'。只能用 asDay 做：資料庫會把 '890101' 當成 1989 年、把帶時間的截掉，看不出寫錯。
+ *  年份的範圍和 core.day 一樣：拿來查詢時資料庫不檢查，民國年補成四位會默默查不到。 */
 export type Day = string & { [DAY]: true };
 
 export function asDay(text: string): Day {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new RangeError('日期要寫成 YYYY-MM-DD');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || text < '1850-01-01' || text > '2999-12-31') throw new RangeError('日期要寫成 YYYY-MM-DD，西元 1850 到 2999 年');
   return text as Day;
 }
 

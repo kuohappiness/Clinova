@@ -196,7 +196,11 @@ test('日期：原樣拿回來，不受時區影響；超出 1850 到 2999 年�
 });
 
 test('資料庫會猜的日期寫法，程式這邊先擋', () => {
-  for (const value of ['890101', '0890101', '2026-12-26T16:30:00.000Z', '01/02/2026', 'today', '2026-1-2', '2026-01-02\n', '']) expect(() => asDay(value), value).toThrow('YYYY-MM-DD');
+  for (const value of ['890101', '0890101', '2026-12-26T16:30:00.000Z', '01/02/2026', 'today', '2026-1-2', '2026-01-02\n', '', '0115-12-27', '1849-12-31', '3000-01-01']) expect(() => asDay(value), value).toThrow('YYYY-MM-DD');
+  for (const value of ['1850-01-01', '2999-12-31']) expect(asDay(value)).toBe(value);
+  // @ts-expect-error 一般的文字不能直接當日期：Day 退回 string 的話，型別檢查會失敗。
+  const day: Day = '890101';
+  expect(day).toBe('890101');
 });
 
 test('陣列裡的日期與數字也原樣拿', async () => {
