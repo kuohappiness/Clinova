@@ -9,8 +9,7 @@
 | AI 協作流程 | 實作中 | 派第一件低風險的程式給 Gemini，記進試用紀錄 | AI | [入口](plans/ai-collab.md) |
 | Clinova 完整計畫書 | 實作中 | 做完最前面那個還沒過關的階段，剩哪幾項看各階段的表 | 使用者、AI | [入口](plans/master-plan.md) |
 | 門診流程與空間配置 | 討論中 | 拆成掛號、看診、批價、列印的規格 | 使用者 | [入口](plans/visit-flow.md) |
-| 匯入代碼檔 | 待審 | 第 2 輪審查後，由使用者決定合併 | AI | [入口](tasks/code-files.md) |
-| 建立資料表 | 實作中 | 使用者同意後開始第 2 段（病人、轉入、掛號與就診） | 使用者 | [入口](tasks/database-tables.md) |
+| 建立資料表 | 實作中 | 使用者同意後開始第 3 段（處方與費用） | 使用者 | [入口](tasks/database-tables.md) |
 
 ## 等觸發點
 
@@ -25,4 +24,5 @@
 | 日期 | 工作 |
 |---|---|
 | 2026-12-27 | **資料表設計**：談定資料表怎麼存，各模組寫規格時照這份（已結案，[入口](plans/data-model.md)） |
+| 2026-12-27 | **匯入代碼檔**：`pnpm import-codes` 匯入官方的 9 個檔，逐列比對都一樣（[結果](tasks/results/code-files.md)）（已合併，[入口](tasks/code-files.md)） |
 | 2026-12-27 | **產生虛構的病人與就診資料**：`pnpm fake-data` 產生整批虛構資料，逐欄對照規格的測試全過（已合併，[入口](tasks/fake-data.md)） |

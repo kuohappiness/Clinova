@@ -135,7 +135,7 @@ test('自訂品項：新輸入的簡稱不能和任何使用中的重複，轉�
   await add('codes.local_item', { ...item('off', true), disabled_at: new Date() });
   const reused = await add('codes.local_item', item('off'));
 
-  const change = (row: string, changes: Partial<Values<'codes.local_item'>>) => saveAs(db, { account: SYSTEM_ACCOUNT_ID, host: '測試電腦' }, (trx) => updateRow(trx, 'codes.local_item', { id: row, version: 1 }, changes));
+  const change = (row: string, changes: { short_code: string }) => saveAs(db, { account: SYSTEM_ACCOUNT_ID, host: '測試電腦' }, (trx) => updateRow(trx, 'codes.local_item', { id: row, version: 1 }, changes));
   await expect(change(reused.id, { short_code: 'old' })).rejects.toMatchObject(once);
   await expect(change(id, { short_code: 'new' })).rejects.toMatchObject(once);
 });

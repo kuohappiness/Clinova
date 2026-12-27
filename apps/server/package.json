@@ -8,12 +8,15 @@
   "dependencies": {
     "@clinova/codes": "workspace:*",
     "@clinova/database": "workspace:*",
+    "@clinova/registration": "workspace:*",
     "@clinova/shared": "workspace:*",
+    "@clinova/visits": "workspace:*",
     "@fastify/static": "11.0.0",
     "fastify": "5.12.10",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@clinova/patients": "workspace:*",
     "@clinova/testing": "workspace:*",
     "@types/pg": "8.23.1",
     "kysely": "0.29.10",

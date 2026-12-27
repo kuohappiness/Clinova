@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT_DOCS = new Set(['AGENTS.md', 'CLAUDE.md', 'README.md']);
 const DOCS_MD = /^docs\/(?:[^/]+\/)*[^/]+\.md$/;
 /** 被程式的測試直接讀取的 Markdown，改了要跑完整的測試，不能走純文件的快速路徑。 */
-const TESTED_DOCS = new Set(['docs/plans/ai-collab.md']);
+const TESTED_DOCS = new Set(['docs/plans/ai-collab.md', 'docs/tasks/database-tables.md']);
 const WIN_BAD_CHAR = /[<>:"\\|?*\x00-\x1f]/;
 const WIN_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])$/i;
 const SHA_RE = /^[0-9a-f]{40}$/i;

@@ -1,0 +1,18 @@
+{
+  "name": "@clinova/patients",
+  "version": "0.0.0",
+  "description": "病人、號碼、合併與核對的資料；現在只有資料表",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server/index.ts"
+  },
+  "dependencies": {
+    "@clinova/database": "workspace:*",
+    "kysely": "0.29.10"
+  },
+  "devDependencies": {
+    "@clinova/testing": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}

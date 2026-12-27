@@ -1,8 +1,10 @@
-import { Kysely, PostgresDialect, sql } from 'kysely';
+import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
 import { Pool, types } from 'pg';
 
 /** 這裡不知道有哪些資料表；型別寫在各模組的 tables.ts，模組自己用 db.withTables<…>() 接上。 */
 export type Database = Kysely<Record<never, never>>;
+/** saveAs 給的交易：主程式的流程拿它依序叫各個模組，模組自己用 trx.withTables<…>() 接上。 */
+export type DatabaseTransaction = Transaction<Record<never, never>>;
 
 // 日期照資料庫給的 'YYYY-MM-DD' 原樣拿：pg 預設會轉成這台電腦時區的午夜，換了時區就差一天。
 // 編號（bigint）與數字（numeric）pg 本來就給文字，不經過會有誤差的小數；陣列要另外指定。
