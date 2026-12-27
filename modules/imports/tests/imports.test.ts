@@ -114,6 +114,20 @@ test('核對筆數：四種狀態加起來等於來源現在的筆數，來源�
   expect((await check({ 舊病人: 4, 舊處方: 3 })).problems).toEqual(['舊處方：來源有 3 列，這裡記了 0 列', '舊申報：來源有 0 列，這裡記了 1 列']);
 });
 
+test('核對筆數：漏標一列不見、又漏記一列新的，總數剛好一樣也算對不上', async () => {
+  const source = 'swapped';
+  const run = async () => (await add('imports.run', { source })).id;
+  const { id } = await addRow({ source, last_run_id: await run() });
+  await addLink(id);
+  const problems = async () => (await checkCounts(db as never, source, { 舊病人: 1 })).problems;
+  expect(await problems()).toEqual([]);
+  await run();
+  expect(await problems()).toEqual(['舊病人：1 列最近一輪沒有讀到，也沒有標來源已經找不到']);
+  // 標了不見的，就不用是最近一輪讀到的。
+  await saveAs(db, ACTOR, (trx) => updateRow(trx, 'imports.source_row', { id, version: 1 }, { missing_since: new Date() }));
+  expect((await checkCounts(db as never, source, {})).problems).toEqual([]);
+});
+
 test('核對筆數：標「轉好了」卻沒有任何一筆對照，筆數對得上也算失敗；來源已經刪掉的也一樣', async () => {
   const source = 'unlinked';
   await addLink((await addRow({ source })).id);

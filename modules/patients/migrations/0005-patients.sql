@@ -29,12 +29,11 @@ create table patients.patient_number (
   constraint patient_number_id_upper check (kind = 'chart' or value !~ '[a-z]')
 );
 create unique index patient_number_chart_once on patients.patient_number (value) where kind = 'chart';
-create unique index patient_number_one_current_chart on patients.patient_number (patient_id) where kind = 'chart' and ended_on is null;
 create index patient_number_patient on patients.patient_number (patient_id);
 create index patient_number_value on patients.patient_number (value);
 comment on column patients.patient_number.kind is '病歷號、身分證號、居留證號、護照號、其他（看不出是哪一種的）';
 comment on column patients.patient_number.value is '病歷號不能重複，換掉的也不能再給別人；證件號碼可以重複，一律大寫';
-comment on column patients.patient_number.ended_on is '換掉的日期；空白是現在用的';
+comment on column patients.patient_number.ended_on is '換掉的日期；空白是現在用的，有待確認的是不知道哪天換掉';
 
 create table patients.contact (
   id bigint generated always as identity primary key,
@@ -102,6 +101,8 @@ alter table patients.patient
   add constraint patient_name_required check (name is not null or core.may_be_missing(imported, review, 'name')),
   add constraint patient_birth_date_required check (birth_date is not null or core.may_be_missing(imported, review, 'birth_date')),
   add constraint patient_sex_required check (sex is not null or core.may_be_missing(imported, review, 'sex'));
+-- 不知道哪天換掉的（標待確認）不算現在用的。
+create unique index patient_number_one_current_chart on patients.patient_number (patient_id) where kind = 'chart' and ended_on is null and not core.may_be_missing(imported, review, 'ended_on');
 
 -- 這一份，和併到它底下的每一份（一層一層往下）。
 create function patients.merged_from(patient bigint) returns setof bigint language sql stable as $$

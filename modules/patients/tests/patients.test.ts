@@ -82,6 +82,20 @@ test('病歷號不能重複，換掉的也不能給別人；同時只有一個�
   await addNumber(two, '9003', 'chart');
 });
 
+test('轉入的舊病歷號不知道哪天換掉：標待確認就放得下，不佔現在用的那一個；處理完就要有日期', async () => {
+  const id = await addPatient();
+  const current = { constraint: 'patient_number_one_current_chart' };
+  const old = (value: string, more: object) => add('patients.patient_number', { patient_id: id, kind: 'chart', value, ...more });
+  const review = { ended_on: { raw: '', reason: '不知道哪天換掉的' } };
+  await addNumber(id, '9010', 'chart');
+  const { id: number } = await old('9011', { imported: true, review });
+  await old('9012', { imported: true, review });
+  await expect(old('9013', { imported: true })).rejects.toMatchObject(current);
+  await expect(old('9013', { review })).rejects.toMatchObject(current);
+  const resolved = { ended_on: { ...review.ended_on, resolved_at: '2026-12-27T09:00:00+08:00' } };
+  await expect(saveAs(db, ACTOR, (trx) => updateRow(trx, 'patients.patient_number', { id: number, version: 1 }, { review: resolved }))).rejects.toMatchObject(current);
+});
+
 test('證件號碼：兩位病人可以同號，也可以好幾個；有小寫擋下，病歷號可以有小寫', async () => {
   const [one, two] = [await addPatient(), await addPatient()];
   for (const kind of ['national_id', 'resident_id', 'passport', 'other'] as const) {

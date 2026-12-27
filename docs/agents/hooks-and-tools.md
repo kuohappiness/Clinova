@@ -21,7 +21,7 @@
 - `node tools/relay.mjs [PR 編號]`：印接力卡。只讀；印出前過外流偵測器，有發現就整張不印。
 - `node tools/in-flight.mjs`：開場摘要（[workflow.md〈開工前先看〉](../workflow.md#開工前先看)）。
 - `node tools/toolchain.mjs install node pnpm`：照 `tools/toolchain.json` 寫死的 SHA-256 核對再裝；雲端開場與 CI 的 `app` 都用它。
-- `node tools/migrations-locked.mjs`：已經在 `main` 上的升級檔不能改；檔案和 `apps/server/migrations.json` 的指紋一起改也擋下。
+- `node tools/migrations-locked.mjs`：已經在 `main` 上的升級檔不能改；檔案和 `apps/server/migrations.json` 的指紋一起改也擋下。新檔的號碼要比 `main` 上最大的還大。
 - `node tools/boundary.mjs`（`pnpm boundary`）：查模組界線，規則寫在檔案開頭；要先 `pnpm install`。它的測試是 `tests/boundary.test.ts`，由 `pnpm test` 跑。
 
 ## CI

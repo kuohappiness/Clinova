@@ -68,6 +68,21 @@ test('分出來之後 main 又加了檔：這個分支沒有它，不算改掉�
   assert.match(run().stderr, /0003-c\.sql 不見了/);
 });
 
+test('新檔的號碼和 main 上的一樣或更小：擋下；別人先合併的，這邊改號之後才過', () => {
+  const { git, record, run } = makeRepo();
+  git('checkout', '-q', 'main');
+  record({ '0001-a.sql': 'a', '0002-b.sql': 'b', '0004-d.sql': 'd' });
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('checkout', '-q', 'work');
+  for (const name of ['0003-c.sql', '0004-c.sql']) {
+    record({ '0001-a.sql': 'a', '0002-b.sql': 'b', [name]: 'c' });
+    assert.equal(run().status, 1);
+    assert.match(run().stderr, new RegExp(`${name.replace('.', '\\.')} 的號碼要比 main 上最大的 4 還大`));
+  }
+  record({ '0001-a.sql': 'a', '0002-b.sql': 'b', '0005-c.sql': 'c' });
+  assert.equal(run().status, 0);
+});
+
 test('比不出來（沒有 origin/main、main 上沒有那個檔）：不當成通過', () => {
   const { git, run } = makeRepo();
   git('update-ref', '-d', 'refs/remotes/origin/main');

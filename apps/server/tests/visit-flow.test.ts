@@ -27,12 +27,16 @@ afterAll(async () => {
 
 const addPatient = async () => (await saveAs(tables, ACTOR, (trx) => trx.insertInto('patients.patient').values({ name: '虛構甲', birth_date: asDay('1980-01-01'), sex: 'male' }).returning('id').executeTakeFirstOrThrow())).id;
 const REGISTRATION = { payer: 'nhi', visit_date: asDay('2026-12-27'), session: 'morning', doctor_id: '1', status: 'waiting', registered_at: new Date() } satisfies Partial<NewRegistration>;
-const add = async (values: Partial<NewRegistration> = {}) => register(db, ACTOR, { ...REGISTRATION, patient_id: values.patient_id ?? await addPatient(), ...values });
+const add = async (values: Partial<NewRegistration> = {}) => {
+  const patient_id = values.patient_id ?? await addPatient();
+  return saveAs(db, ACTOR, (trx) => register(trx, { ...REGISTRATION, ...values, patient_id }));
+};
 const registrationOf = (id: string) => tables.selectFrom('registration.registration').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
 const visitOf = (id: string) => tables.selectFrom('visits.visit').selectAll().where('registration_id', '=', id).executeTakeFirstOrThrow();
 const editVisit = async (id: string, changes: object) => saveAs(tables, ACTOR, async (trx) => updateRow(trx, 'visits.visit', await visitOf(id), changes));
 const editRegistration = async (id: string, changes: object) => saveAs(tables, ACTOR, async (trx) => updateRow(trx, 'registration.registration', await registrationOf(id), changes));
-const setStatus = async (id: string, status: string) => changeStatus(db, ACTOR, await registrationOf(id), status);
+const change = (row: { id: string; version: number }, status: string) => saveAs(db, ACTOR, (trx) => changeStatus(trx, row, status));
+const setStatus = async (id: string, status: string) => change(await registrationOf(id), status);
 const count = async () => (await sql<{ count: number }>`select (select count(*) from registration.registration)::int + (select count(*) from visits.visit)::int as count`.execute(db)).rows[0]!.count;
 
 test('掛號：同時有一筆空的就診，病人、健保或純自費、日期一樣，醫師空白', async () => {
@@ -83,19 +87,39 @@ test('改成完診時記下完診時間，改回來時清掉；再改成完診�
   expect((await visitOf(id)).completed_at!.getTime()).toBeGreaterThan(first.getTime());
 });
 
+test('轉入的完診不知道幾點：再存一次完診也不會補成今天', async () => {
+  const id = await add({ imported: true, status: 'done', visit_date: asDay('2020-01-01') });
+  await editVisit(id, { doctor_id: '1' });
+  await setStatus(id, 'done');
+  expect((await visitOf(id)).completed_at).toBeNull();
+});
+
+test('可以和別的寫入放在同一次交易：後面失敗，掛號、狀態、完診時間都退回', async () => {
+  const id = await add();
+  await editVisit(id, { doctor_id: '1' });
+  const before = await count();
+  await expect(saveAs(db, ACTOR, async (trx) => {
+    await register(trx, { ...REGISTRATION, patient_id: '1' });
+    await changeStatus(trx, await registrationOf(id), 'done');
+    throw new Error('對照沒寫成');
+  })).rejects.toThrow('對照沒寫成');
+  expect(await count()).toBe(before);
+  expect([(await registrationOf(id)).status, (await visitOf(id)).completed_at]).toEqual(['waiting', null]);
+});
+
 test('改狀態失敗就整個退回：沒有醫師不能完診、沒有這種狀態、有人先改過', async () => {
   const id = await add();
   await expect(setStatus(id, 'done')).rejects.toMatchObject({ constraint: 'visit_doctor_id_required' });
   await expect(setStatus(id, 'unknown')).rejects.toMatchObject({ code: '23503' });
   const stale = await registrationOf(id);
-  expect(await changeStatus(db, ACTOR, stale, 'in_progress')).toBe(stale.version + 1);
-  await expect(changeStatus(db, ACTOR, stale, 'waiting')).rejects.toBeInstanceOf(ChangedError);
+  expect(await change(stale, 'in_progress')).toBe(stale.version + 1);
+  await expect(change(stale, 'waiting')).rejects.toBeInstanceOf(ChangedError);
   expect([(await registrationOf(id)).status, (await visitOf(id)).completed_at]).toEqual(['in_progress', null]);
 });
 
 test('新掛號不能一開始就是完診：不然完診了卻沒有時間', async () => {
   const before = await count();
-  expect(() => register(db, ACTOR, { ...REGISTRATION, patient_id: '1', status: 'done' })).toThrow('完診');
+  await expect(add({ patient_id: '1', status: 'done' })).rejects.toThrow('完診');
   expect(await count()).toBe(before);
 });
 

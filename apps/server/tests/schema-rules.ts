@@ -76,13 +76,13 @@ export async function schemaProblems(client: Client): Promise<string[]> {
       select from pg_constraint k where k.conrelid = c.oid and k.convalidated and pg_get_constraintdef(k.oid) = 'CHECK (core.valid_review(review))')`);
   for (const { table } of reviews) if (!WITHOUT_COMMON.has(table)) problems.push(`${table} 沒有檢查待確認的寫法`);
 
-  // 抄來抄去容易忘了改引號裡的欄名：那樣標了待確認也存不進去，或拿別欄的待確認放行。中間可以多寫一種不用填的情況，例如還沒開始看就不用有醫師。
+  // 抄來抄去容易忘了改引號裡的欄名：那樣標了待確認也存不進去，或拿別欄的待確認放行。中間可以多寫一種不用填的情況，例如還沒開始看就不用有醫師；那一種不能拿轉入或待確認來放行。
   const { rows: missing } = await client.query(`
     select n.nspname || '.' || c.relname as table, k.conname as name, pg_get_constraintdef(k.oid) as rule
     from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace
     where k.contype = 'c' and ${IN_MODULE} and pg_get_constraintdef(k.oid) ~ 'may_be_missing'`);
   for (const { table, name, rule } of missing) {
-    if (!/^CHECK \(\(\((\w+) IS NOT NULL\) OR (?:\(.+\) OR )?core\.may_be_missing\(imported, review, '\1'::text\)\)\)$/.test(rule)) problems.push(`${table} 的 ${name} 前後要是同一欄：check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))`);
+    if (!/^CHECK \(\(\((\w+) IS NOT NULL\) OR (?:\((?:(?!review|imported).)+\) OR )?core\.may_be_missing\(imported, review, '\1'::text\)\)\)$/.test(rule)) problems.push(`${table} 的 ${name} 前後要是同一欄：check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))`);
   }
 
   const { rows: keys } = await client.query(`
