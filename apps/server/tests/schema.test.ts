@@ -52,6 +52,10 @@ test.each([
   ['沒有時區的時間', table('at timestamp'), 'codes.bad.at 不能用 timestamp without time zone'],
   ['沒有限制的文字', table('name text'), 'codes.bad.name 是文字，要用 core.line、core.note，或列出可以填的值'],
   ['可以空白的欄位寫成別欄', `${table('name core.line, kind core.line')}; alter table codes.bad add constraint kind_required check (kind is not null or core.may_be_missing(imported, review, 'name'))`, "codes.bad 的 kind_required 前後要是同一欄：check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))"],
+  ['可以空白的欄位前後不同欄，中間多寫條件', `${table('name core.line, kind core.line')}; alter table codes.bad add constraint kind_required check (kind is not null or name is null or core.may_be_missing(imported, review, 'name'))`, "codes.bad 的 kind_required 前後要是同一欄：check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))"],
+  ['中間拿別欄的待確認放行', `${table('name core.line, kind core.line')}; alter table codes.bad add constraint kind_required check (kind is not null or review is not null or core.may_be_missing(imported, review, 'kind'))`, "codes.bad 的 kind_required 前後要是同一欄：check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))"],
+  ['中間拿轉入放行', `${table('name core.line, kind core.line')}; alter table codes.bad add constraint kind_required check (kind is not null or imported = true or core.may_be_missing(imported, review, 'kind'))`, "codes.bad 的 kind_required 前後要是同一欄：check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))"],
+  ['好幾欄合起來連的文字', `${table('kind text, code core.line')}; create unique index term_pair on codes.term (kind, code); alter table codes.bad add foreign key (kind, code) references codes.term (kind, code)`, 'codes.bad.kind 是文字，要用 core.line、core.note，或列出可以填的值'],
   ['連到後面的模組', `alter table accounts.staff add file_id bigint references codes.file`, 'accounts.staff 不能連到 codes.file：照模組的先後，只能連到前面的'],
   ['沒排進先後的模組', `create schema extra; create table extra.bad (id bigint generated always as identity primary key); select core.add_common_columns('extra.bad')`, 'extra.bad 不能連到 accounts.account：照模組的先後，只能連到前面的'],
   ['跨模組連帶刪除', table('staff_id bigint references accounts.staff on delete cascade'), 'codes.bad 連到 accounts.staff：跨模組不能自動連帶刪除'],
@@ -61,6 +65,20 @@ test.each([
   try {
     await client.query(sql);
     expect(await schemaProblems(client)).toContain(problem);
+  } finally {
+    await client.query('rollback');
+  }
+});
+
+test.each([
+  ['中間多寫一種不用填的情況', `${table('name core.line, kind core.line')}; alter table codes.bad add constraint kind_required check (kind is not null or name is null or core.may_be_missing(imported, review, 'kind'))`],
+  ['單獨連到別張表的文字', `create table codes.other (code text primary key check (code <> ''), id bigint generated always as identity); select core.add_common_columns('codes.other'); ${table('code text references codes.other')}`],
+  ['幾點幾分', table('at time')],
+])('可以這樣寫：%s', async (_name, sql) => {
+  await client.query('begin');
+  try {
+    await client.query(sql);
+    expect((await schemaProblems(client)).filter((problem) => problem.startsWith('codes.bad'))).toEqual([]);
   } finally {
     await client.query('rollback');
   }

@@ -7,8 +7,8 @@ export type CodesTables = {
     kind: 'diagnosis' | 'drug' | 'fee' | 'institution' | 'term' | 'legacy';
     title: string; // core.line
     file_date: Day | null; // core.day
-    sha256: string;
-    row_count: number;
+    sha256: string | null;
+    row_count: number | null;
   };
   'codes.diagnosis': CommonColumns & {
     file_id: string;
