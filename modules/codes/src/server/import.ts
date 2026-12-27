@@ -27,7 +27,7 @@ export interface ImportReport {
   rejected: string[];
   /** 舊的那一段補上最後一天。 */
   ended: string[];
-  /** 也補了最後一天，但那一段上次匯入時還沒生效：可能是官方改期或取消，要核對。 */
+  /** 也補了最後一天，但從來沒有在那一段生效之後的檔裡看到過：可能是官方改期或取消，要核對。 */
   unconfirmed: string[];
   /** 不知道從哪天開始的那一段填上起日。 */
   started: string[];
@@ -94,7 +94,7 @@ export async function importCodeFile(db: Kysely<CodesTables>, actor: Actor, { so
     if (!codes.size) throw new FileProblem(`沒有一列收得進來：拿錯檔，或官方改了寫法。${report.rejected[0]}`);
 
     const stored = await readStored(trx, source);
-    const facts: FileFacts = { complete: source.complete, date, lastDate: last?.file_date ?? null };
+    const facts: FileFacts = { complete: source.complete, date };
     const plans: CodePlan[] = [];
     for (const [code, found] of codes) {
       const problem = broken.get(code);
@@ -118,6 +118,7 @@ export async function importCodeFile(db: Kysely<CodesTables>, actor: Actor, { so
     // 先讓出期間，再改、再加，中間才不會和自己重疊。
     for (const { stored: row, changes } of plans.flatMap(({ adjust }) => adjust)) await updateRow(trx, source.table, row, changes);
     for (const { stored: row, changes } of plans.flatMap(({ update }) => update)) await updateRow(trx, source.table, row, { ...changes, file_id });
+    for (const row of plans.flatMap(({ confirm }) => confirm)) await updateRow(trx, source.table, row, { file_id });
     const added = plans.flatMap(({ add }) => add).map(({ values, ...period }) => ({ file_id, ...period, ...values }));
     for (let at = 0; at < added.length; at += CHUNK) await trx.insertInto(source.table).values(added.slice(at, at + CHUNK) as never).execute();
     return report;
@@ -141,10 +142,10 @@ async function readStored(trx: Transaction<CodesTables>, source: Source): Promis
   const rows = source.table === 'codes.diagnosis'
     ? await trx.selectFrom('codes.diagnosis').selectAll().where('kind', '=', source.owns.kind as 'icd10cm').execute()
     : await trx.selectFrom(source.table as 'codes.nhi_item').selectAll().execute();
-  const legacy = new Set((await trx.selectFrom('codes.file').select('id').where('kind', '=', 'legacy').execute()).map(({ id }) => id));
+  const files = new Map((await trx.selectFrom('codes.file').select(['id', 'file_date']).where('kind', '!=', 'legacy').execute()).map(({ id, file_date }) => [id, file_date]));
   const stored = new Map<string, Stored[]>();
   for (const { id, version, code, valid_from, valid_to, ...values } of rows) {
-    const segment: Stored = { id, version, official: !legacy.has(values.file_id), code, valid_from, valid_to, values: values as unknown as Segment['values'] };
+    const segment: Stored = { id, version, seen: files.get(values.file_id) ?? null, code, valid_from, valid_to, values: values as unknown as Segment['values'] };
     const segments = stored.get(code);
     if (segments) segments.push(segment);
     else stored.set(code, [segment]);

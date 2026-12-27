@@ -22,8 +22,8 @@ afterAll(async () => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-function run(args: string[], url = database.url) {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, ...args], { cwd: folder, encoding: 'utf8', env: { ...process.env, DATABASE_URL: url } });
+function run(args: string[], url = database.url, cwd = folder) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', env: { ...process.env, DATABASE_URL: url } });
   return { status, stdout, stderr };
 }
 const FEE = ['fee', 'fee.csv', '--date', '2026-12-01'];
@@ -43,6 +43,27 @@ test('印出筆數與不收的原因，完整的清單另外存；有不收的�
 
   writeFileSync(join(folder, 'good.csv'), `${HEADER}00001X,100,20210301,29101231,,虛構診察費,\n`);
   expect(run(['fee', 'good.csv', '--date', '2026-12-01', '--min-rows', '1'])).toMatchObject({ status: 0, stdout: expect.stringContaining('沒變 1') });
+});
+
+test('清單存不了：不匯入；沒有匯入成功時，不留下空的清單', () => {
+  const blocked = mkdtempSync(join(tmpdir(), 'import-codes-'));
+  writeFileSync(join(blocked, 'data'), '');
+  const args = ['fee', join(folder, 'fee.csv'), '--date', '2026-12-01', '--min-rows', '1'];
+  expect(run(args, database.url, blocked)).toMatchObject({ status: 1, stdout: '', stderr: '沒有匯入：清單存不進 data/（EEXIST）\n' });
+  rmSync(blocked, { recursive: true });
+
+  const before = readdirSync(join(folder, 'data'));
+  expect(run([...FEE, '--min-rows', '3']).status).toBe(1);
+  expect(readdirSync(join(folder, 'data'))).toEqual(before);
+});
+
+test('匯入了，清單卻寫不進去（磁碟滿）：說已經匯入，完整的清單直接印出來', () => {
+  const rows = Array.from({ length: 12 }, (_, at) => `0010${String(at).padStart(2, '0')},一百,20210301,29101231,,虛構診察費,\n`).join('');
+  writeFileSync(join(folder, 'many.csv'), `${HEADER}00002X,100,20210301,29101231,,虛構診察費,\n${rows}`);
+  // ulimit -f 0：建得出空的檔，寫不進內容。
+  const { status, stdout, stderr } = spawnSync('sh', ['-c', 'ulimit -f 0; exec "$@"', 'sh', process.execPath, CLI, 'fee', 'many.csv', '--date', '2026-12-01', '--min-rows', '1'], { cwd: folder, encoding: 'utf8', env: { ...process.env, DATABASE_URL: database.url } });
+  expect({ status, lines: stdout.match(/價格看不懂/g)?.length }).toEqual({ status: 2, lines: 12 });
+  expect(stderr).toMatch(/^已經匯入，但清單存不進 .+（EFBIG）/);
 });
 
 test('檔案不完整：說整批不匯入', () => {

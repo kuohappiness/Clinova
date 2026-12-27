@@ -45,9 +45,13 @@ const listsOf = (report: ImportReport, limit: number) => Object.entries(LISTS).f
 
 /** 先建好存清單的檔再匯入：匯入之後才發現存不了，重跑時已經沒有變動，更正了什麼就看不到了。 */
 function createReport(source: string): string {
-  mkdirSync('data', { recursive: true });
   const path = join('data', `import-codes-${source}-${new Date().toISOString().replace(/[:.]/g, '')}.txt`);
-  writeFileSync(path, '', { flag: 'wx' });
+  try {
+    mkdirSync('data', { recursive: true });
+    writeFileSync(path, '', { flag: 'wx' });
+  } catch (error) {
+    throw new UsageProblem(`沒有匯入：清單存不進 data/（${(error as NodeJS.ErrnoException).code}）`);
+  }
   return path;
 }
 
@@ -57,18 +61,26 @@ async function main(): Promise<void> {
   const bytes = readFileSync(file);
   const path = createReport(options.source);
   const db = openDatabase(DATABASE_URL, () => {});
-  let saved = false;
+  let report: ImportReport;
   try {
-    const report = await importCodeFile(db.withTables(), { account: SYSTEM_ACCOUNT_ID, host: hostname() }, { ...options, bytes });
-    console.log([summary(report), ...listsOf(report, SHOWN)].join('\n'));
-    writeFileSync(path, `${[summary(report), ...listsOf(report, Infinity)].join('\n')}\n`);
-    saved = true;
-    console.log(`完整的清單：${path}`);
-    if (report.rejected.length) process.exitCode = 2;
+    report = await importCodeFile(db.withTables(), { account: SYSTEM_ACCOUNT_ID, host: hostname() }, { ...options, bytes });
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
   } finally {
-    if (!saved) rmSync(path, { force: true });
     await db.destroy();
   }
+  const text = (limit: number) => [summary(report), ...listsOf(report, limit)].join('\n');
+  if (report.rejected.length) process.exitCode = 2;
+  try {
+    writeFileSync(path, `${text(Infinity)}\n`);
+  } catch (error) {
+    // 已經匯入了，重跑看不到這次改了什麼：全部印出來。
+    console.log(text(Infinity));
+    console.error(`已經匯入，但清單存不進 ${path}（${(error as NodeJS.ErrnoException).code}），請自己留下上面的內容`);
+    return;
+  }
+  console.log(`${text(SHOWN)}\n完整的清單：${path}`);
 }
 
 try {

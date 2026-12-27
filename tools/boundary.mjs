@@ -107,7 +107,7 @@ export function schemasInCode(path, text, schemas) {
 const textOf = (node) => (node?.type === 'TSAsExpression' ? textOf(node.expression) : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : node?.value);
 
 const UPDATE_CALLS = new Set(['updateTable', 'doUpdateSet', 'mergeInto', 'deleteFrom']);
-const UPDATE_SQL = /\bupdate\s+(?:only\s+)?[\w".]+(?:\s*\.\s*[\w"]+)?(?:\s+(?:as\s+)?[\w"]+)?\s+set\b|\bdo\s+update\s+set\b|\bmerge\s+into\b|\bdelete\s+from\b|\btruncate\s+(?:table\s+)?[\w".]+/i;
+const UPDATE_SQL = /\bupdate\s+(?:only\s+)?[\w".]+(?:\s*\.\s*[\w"]+)?(?:\s+(?:as\s+)?[\w"]+)?\s+set\b|\bdo\s+update\s+set\b|\bmerge\s+into\b|\bdelete\s+from\b|\btruncate\s+(?:table\s+|(?:only\s+)?"?\w+"?\s*\.\s*"?\w)/i;
 
 /** 沒有經過 updateRow、deleteRow 就改或刪資料的行號；那一行寫了 version-ok 與理由的不算。 */
 export function directUpdates(path, text) {

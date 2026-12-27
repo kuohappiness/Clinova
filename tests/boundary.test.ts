@@ -66,7 +66,7 @@ test('改資料的例外要在那一行寫理由；測試裡不管', () => {
   expect(check({ ...query("db.updateTable('visits.visit'); // version-ok: 這裡自己帶了版本"), 'modules/visits/tests/visits.test.ts': "db.updateTable('visits.visit');\n" })).toEqual([]);
 });
 
-test('鎖住再讀、說明文字裡的 update 不算改資料', () => expect(check(query("sql`select id from visits.visit for update`; log('update 之後再 set')"))).toEqual([]));
+test('鎖住再讀、說明文字裡的 update 不算改資料', () => expect(check(query("sql`select id from visits.visit for update`; log('update 之後再 set'); const css = 'truncate text-sm'"))).toEqual([]));
 
 test.each([
   ['相對路徑跑到別的模組', visits("import '../../patients/src/index.ts';"), `${at}相對路徑跑出自己的套件：../../patients/src/index.ts`],
@@ -120,7 +120,7 @@ test.each([
   ['schema 用樣板字串給', query('db.withSchema(`patients`)'), queryAt],
   ['schema 加了 as', query("db.withSchema('patients' as 'patients')"), queryAt],
   ['用中括號叫 withSchema', query("db['withSchema']('patients')"), queryAt],
-  ...["db.updateTable('visits.visit').set({})", "db['updateTable']('visits.visit')", 'db[`updateTable`]("visits.visit")', 'const { updateTable } = db', "db.insertInto('visits.visit').onConflict((c) => c.column('id').doUpdateSet({}))", "db.mergeInto('visits.visit')", "db.deleteFrom('visits.visit')", 'sql`delete from visits.visit`', 'sql`truncate visits.visit`',
+  ...["db.updateTable('visits.visit').set({})", "db['updateTable']('visits.visit')", 'db[`updateTable`]("visits.visit")', 'const { updateTable } = db', "db.insertInto('visits.visit').onConflict((c) => c.column('id').doUpdateSet({}))", "db.mergeInto('visits.visit')", "db.deleteFrom('visits.visit')", 'sql`delete from visits.visit`', 'sql`truncate visits.visit`', 'sql`truncate table ${table}`',
     'sql`update visits.visit set note = null`', 'sql`update only "visits"."visit" as v set note = null`', 'sql`update visits.${table} set note = null`', 'sql`update ${table} set note = null`', "sql.raw('UPDATE visits.visit SET note = null')",
     'sql`insert into visits.visit values (1) on conflict (id) do update set note = null`', 'sql`merge into visits.visit using x on true when matched then delete`', "db.updateTable('visits.visit'); // version-ok:"]
     .map((code): [string, Record<string, string>, string] => [`沒帶版本就改：${code}`, query(code), 'modules/visits/src/server/index.ts:2  修改與刪除用 updateRow']),
