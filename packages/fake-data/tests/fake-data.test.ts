@@ -27,8 +27,8 @@ test('每一列都合規格，也沒有違反規則', () => {
 
 test.each([
   { seed: 0 }, { patients: 52 }, { seed: 7, patients: 300 }, { seed: 4294967295 }, { patients: 1000 }, { patients: 1000, seed: 5 },
-  // 星期天、閏日、跨年
-  { asOf: '2026-12-27' }, { asOf: '2028-02-29' }, { asOf: '2027-01-01', seed: 5 },
+  // 星期天、星期一、閏日、跨年
+  { asOf: '2026-12-27' }, { asOf: '2026-12-28' }, { asOf: '2028-02-29' }, { asOf: '2027-01-01', seed: 5 },
 ])('別的設定也合規格：%o', (options) => {
   const other = generate(options);
   expect(problemsIn(other.tables, other.options.asOf)).toEqual([]);
@@ -76,6 +76,14 @@ test('代碼都查得到，價格是就診那天有效的那一段', () => {
   for (const order of tables['orders.order_item']) {
     if (order.frequency_code !== null) expect(terms).toContain(`frequency ${order.frequency_code}`);
     if (order.route_code !== null) expect(terms).toContain(`route ${order.route_code}`);
+  }
+  // 舊資料也一樣：填得出代碼的，那天要有效。
+  const isValid = (row: { valid_from: unknown; valid_to: unknown }, date: unknown) => (row.valid_from === null || row.valid_from! <= date!) && (row.valid_to === null || date! <= row.valid_to!);
+  for (const visit of tables['visits.visit']) if (visit.copay_code) expect(tables['codes.term'].some((row) => row.kind === 'copay' && row.code === visit.copay_code && isValid(row, visit.visit_date))).toBe(true);
+  for (const order of tables['orders.order_item']) if (order.nhi_code) expect(tables['codes.nhi_item'].some((row) => row.code === order.nhi_code && isValid(row, order.visit_date))).toBe(true);
+  for (const { visit_id, code, code_kind } of tables['visits.diagnosis']) {
+    const date = tables['visits.visit'].find((row) => row.id === visit_id)!.visit_date;
+    if (code_kind) expect(tables['codes.diagnosis'].some((row) => row.kind === code_kind && row.code === code && isValid(row, date))).toBe(true);
   }
   const points = tables['billing.charge'].filter((row) => row.kind === 'nhi_points' && !row.imported);
   expect(points.length).toBeGreaterThan(100);

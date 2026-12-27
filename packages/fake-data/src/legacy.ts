@@ -28,13 +28,15 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
   const { fever } = codes.items;
   // 第一輪讀到一半停掉，第二輪才做完。
   const stopped = data.add('imports.run', { source: SOURCE, counts: {} });
-  const run = data.add('imports.run', { source: SOURCE, finished_at: `${daysAgo(2)}T23:30:00+08:00`, counts: {} });
+  const run = data.add('imports.run', { source: SOURCE, finished_at: `${daysAgo(3)}T23:30:00+08:00`, counts: {} });
 
   const sourceRow = (from: string, { raw, ...values }: Omit<Values<'imports.source_row'>, 'raw'> & { raw?: Record<string, unknown> }) => {
     const [source_table, source_key] = from.split('/') as [string, string];
     return data.add('imports.source_row', { source: SOURCE, source_table, source_key, last_run_id: run.id, raw: { 編號: source_key, ...raw }, ...values });
   };
   const linked = new Map<string, Row<'imports.source_row'>>();
+  /** 就診 → 來源的編號：處方、調劑、費用、收款的原始內容靠它找到是哪一次。 */
+  const visitKeys = new Map<unknown, string>();
   const add = <T extends TableName>(table: T, values: Values<T>, from: Origin, missing: Missing = {}): Row<T> => {
     const entries = Object.entries(missing).map(([column, [raw, reason]]) => [column, { raw, reason }]);
     const review: Review | null = entries.length ? Object.fromEntries(entries) : null;
@@ -43,9 +45,11 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
     linked.set(from.from, source);
     // 原始內容放整列：有值的照抄，待確認的放看不懂的原文；連到別筆的編號是這邊才有的，不放。
     const original = Object.entries({ ...values, ...Object.fromEntries(Object.entries(missing).map(([column, [raw]]) => [column, raw])) })
-      .filter(([column, value]) => value !== null && (column in missing || !/_(?:id|ref|by)$/.test(column)))
+      .filter(([column, value]) => value !== null && (column in missing || !/_(?:id|ref)$|^received_by$/.test(column)))
       .map(([column, value]) => [rawKey(from.part, column), value]);
     Object.assign(source.raw as object, Object.fromEntries(original), from.raw);
+    const visitKey = visitKeys.get((values as { visit_id?: unknown }).visit_id);
+    if (visitKey) Object.assign(source.raw as object, { 就診編號: visitKey });
     if (from.unresolved) source.unresolved = from.unresolved;
     data.add('imports.link', {
       source_row_id: source.id, target_table: table, part: from.part ?? '', target_id: row.id, origin: from.origin ?? 'created', state: from.state ?? 'ok', base: { ...values },
@@ -55,9 +59,11 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
 
   // 病人
   let chart = 500;
+  const charts = new Map<number, string>();
   const patient = (key: string, values: Values<'patients.patient'>, missing: Missing = {}, from: Partial<Origin> = {}) => {
     const row = add('patients.patient', { name: '虛構舊病人', birth_date: '1970-01-01', sex: 'male', ...values }, { from: `舊病人/${key}`, ...from }, missing);
     chart += 1;
+    charts.set(row.id, String(chart));
     add('patients.patient_number', { patient_id: row.id, kind: 'chart', value: String(chart) }, { from: `舊病人/${key}`, part: '病歷號' });
     return row;
   };
@@ -97,8 +103,9 @@ export function addLegacy({ data, ids, codes, asOf }: { data: Dataset; ids: IdNu
       ...link, status: 'done', ...(registered && { session: 'morning', doctor_id: doctor, registered_at: `${visit_date}T08:30:00+08:00`, queue_no: 1, room: '1' }),
     }, { from: `舊就診/${key}`, part: '掛號' }, registered ? {} : { session: ['', '來源是空的'], doctor_id: ['ZZ', '找不到這位醫師'], registered_at: ['', '來源是空的'] });
     const { id } = add('visits.visit', { ...link, registration_id: registration.id, completed_at: `${visit_date}T09:00:00+08:00`, ...(registered && { doctor_id: doctor }), ...values }, {
-      from: `舊就診/${key}`, part: '就診', raw: { 備用欄: 'Q' }, unresolved: { 備用欄: '沒有地方放' },
+      from: `舊就診/${key}`, part: '就診', raw: { 病歷號: charts.get(who.id), 醫師代號: registered ? 'D1' : 'ZZ', 備用欄: 'Q' }, unresolved: { 備用欄: '沒有地方放' },
     }, missing);
+    visitKeys.set(id, key);
     return { ...link, visit_id: id };
   };
 

@@ -165,21 +165,21 @@ export function addCodes(data: Dataset, asOf: string, nationalId: (sex: 'male' |
     const source = item.kind === 'procedure' ? 'fee' : 'drug';
     if (key === 'pressure') {
       const changed = addDays(asOf, -PRICE_CHANGE_DAYS_AGO);
-      data.add('codes.nhi_item', { ...file('legacy'), ...base, price: OLD_PRICE, note: '虛構備註：調價前', valid_from: '2020-01-01', valid_to: addDays(changed, -1) });
+      data.add('codes.nhi_item', { ...file('legacy'), ...base, price: OLD_PRICE, note: '虛構備註：調價前', valid_from: '2010-01-01', valid_to: addDays(changed, -1) });
       data.add('codes.nhi_item', { ...file(source), ...base, price: item.nhiPrice, valid_from: changed });
     } else {
-      data.add('codes.nhi_item', { ...file(source), ...base, price: item.nhiPrice, valid_from: '2020-01-01' });
+      data.add('codes.nhi_item', { ...file(source), ...base, price: item.nhiPrice, valid_from: '2010-01-01' });
     }
   });
-  for (const { code, name, price } of Object.values(FEES)) data.add('codes.nhi_item', { ...file('fee'), kind: 'fee', code, name_zh: name, price, details: {}, valid_from: '2020-01-01' });
+  for (const { code, name, price } of Object.values(FEES)) data.add('codes.nhi_item', { ...file('fee'), kind: 'fee', code, name_zh: name, price, details: {}, valid_from: '2010-01-01' });
 
   const institution = (code: string, name: string, level: string, more: Values<'codes.institution'> = {}) =>
-    data.add('codes.institution', { ...file('institution'), code, name, level, phone: '00-0000-0000', address: '虛構市範例路 1 號', valid_from: '2020-01-01', ...more });
+    data.add('codes.institution', { ...file('institution'), code, name, level, phone: '00-0000-0000', address: '虛構市範例路 1 號', valid_from: '2010-01-01', ...more });
   institution(HOSPITAL, '虛構地區醫院', '地區醫院');
   institution('FK90000002', '虛構藥局', '藥局');
   institution('FK90000003', '虛構歇業診所', '診所', { valid_to: '2023-12-31' });
 
-  const term = (kind: string, code: string, name: string, more: Values<'codes.term'> = {}) => data.add('codes.term', { ...file('term'), kind, code, name, valid_from: '2020-01-01', ...more });
+  const term = (kind: string, code: string, name: string, more: Values<'codes.term'> = {}) => data.add('codes.term', { ...file('term'), kind, code, name, valid_from: '2010-01-01', ...more });
   for (const [code, name, times] of [['QD', '每天一次', '1'], ['BID', '每天兩次', '2'], ['TID', '每天三次', '3'], ['HS', '睡前', '1'], ['PRN', '需要時', null]] as const) {
     term('frequency', code, name, { times_per_day: times });
   }

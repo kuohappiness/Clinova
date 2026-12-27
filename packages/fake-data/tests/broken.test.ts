@@ -130,6 +130,9 @@ const CASES: [what: string, spoil: (rows: Rows) => void][] = [
   ['調劑的人不是藥師', (t) => { t['orders.dispensing'][0]!.pharmacist_id = 1; }],
   ['金額不是單價乘數量', (t) => { t['billing.charge'][0]!.amount = '999'; }],
   ['同一種部分負擔收了兩次', (t) => { const row = t['billing.charge'].find((one) => one.kind === 'copay')!; t['billing.charge'].push({ ...row, id: 99999 }); }],
+  ['補正的時間早於轉入', (t) => { (t['patients.patient'].find((row) => row.id === scenarios.legacyCorrected.patient)!.review as { birth_date: Loose }).birth_date.resolved_at = '2026-12-01T10:00:00+08:00'; }],
+  ['結帳早於完診或發藥', (t) => { ofVisit(t['billing.payment'], scenarios.copayBasic.visits[0]).paid_time = '08:00'; }],
+  ['護理或治療早於完診', (t) => { const id = scenarios.physioCourse.visits[0]; ofVisit(t['orders.execution'], id).started_at = t['visits.visit'].find((row) => row.id === id)!.started_at; }],
   ['收退款在未來', (t) => { t['billing.payment'][0]!.paid_on = '2026-12-31'; }],
   ['性別碼', (t) => { const row = t['patients.patient_number'].find((one) => one.kind === 'national_id')!; const text = String(row.value); row.value = `${text[0]}${text[1] === '1' ? '2' : '1'}${text.slice(2)}`; }],
 ];

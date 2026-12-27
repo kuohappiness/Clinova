@@ -164,6 +164,11 @@ export function problemsIn(tables: Tables, asOf: string): string[] {
     if ((link.state === 'conflict') !== changed.length > 0) report('imports.link', link, '兩邊都改過的標記，和內容對不上');
     if (link.state === 'conflict' && changed.some((column) => rawOf(column) === (link.base as Record<string, unknown>)[column])) report('imports.link', link, '標了兩邊都改過，來源卻沒有改');
   }
+  every('patients.patient', '補正的時間早於轉入', (row) => {
+    const source = links.find((link) => link.target_table === 'patients.patient' && link.target_id === row.id)?.source_row_id;
+    const finished = source ? (find('imports.run', find('imports.source_row', source)!.last_run_id)!.finished_at as string | null) : null;
+    return !finished || Object.values(row.review ?? {}).every((mark) => !mark.resolved_at || mark.resolved_at > finished);
+  });
   every('imports.source_row', '還有沒轉完的欄位，原始內容裡卻沒有', (row) => Object.keys(row.unresolved ?? {}).every((column) => column in (row.raw as object)));
   every('imports.source_row', '最後讀到的那一輪不對', (row) => (find('imports.run', row.last_run_id)!.finished_at === null) === (row.missing_since !== null));
   const linkedTo = new Set(links.map((link) => `${link.target_table} ${link.target_id}`));
@@ -276,6 +281,13 @@ export function problemsIn(tables: Tables, asOf: string): string[] {
   everyNew('orders.dispensing', '調劑的人不是藥師', (row) => isStaff(row.pharmacist_id, 'pharmacist'));
   everyNew('billing.charge', '金額不是單價乘數量', (row) => Math.abs(Number(row.unit_price) * Number(row.quantity) - Number(row.amount)) < 1e-6);
   unique('billing.charge', '同一種部分負擔收了兩次', (row) => (row.imported || !String(row.kind).startsWith('copay') ? null : [row.visit_id, row.name]));
+  everyNew('billing.payment', '結帳早於完診或發藥', (row) => {
+    if (row.kind !== 'charge' || row.visit_id === null) return true;
+    const paid = minutes(`${row.paid_on}T${row.paid_time}:00+08:00`);
+    const given = tables['orders.dispensing'].filter((one) => one.visit_id === row.visit_id && one.dispensed_on !== null);
+    return paid >= minutes(find('visits.visit', row.visit_id)!.completed_at) && given.every((one) => paid >= minutes(`${one.dispensed_on}T${one.dispensed_time}:00+08:00`));
+  });
+  everyNew('orders.execution', '護理或治療早於完診', (row) => isStaff(row.staff_id, 'doctor') || minutes(row.started_at) >= minutes(find('visits.visit', row.visit_id)!.completed_at));
   everyNew('billing.payment', '收款早於看診日，或收退款在未來', (row) => inOrder(row.visit_date, row.paid_on) && inOrder(row.paid_on, asOf) && inOrder(row.refunded_on, asOf));
   every('patients.patient_number', '證號的性別碼和性別不合', (row) => {
     const { sex } = find('patients.patient', row.patient_id)!;
