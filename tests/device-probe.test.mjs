@@ -1,7 +1,7 @@
 // tools/device-probe 的測試：到實機跑之前，先在 Windows 執行機上用虛擬印表機與假的讀卡元件整套跑一次。
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,13 +73,16 @@ foreach ($name in @('direct', 'chrome', 'edge')) { $script:Printed.Enqueue($name
 # 等檔案寫完（大小不再變、也沒有人開著），再搬走，下一次才不會看到上一次的。
 function Save-Printed([string]$From, [string]$To) {
   $size = -1
-  for ($i = 0; $i -lt 120; $i++) {
+  for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Milliseconds 500
     if (-not (Test-Path -LiteralPath $From)) { continue }
     $now = (Get-Item -LiteralPath $From).Length
     if ($now -gt 0 -and $now -eq $size) { try { Move-Item -LiteralPath $From -Destination $To -Force; return $true } catch { } }
     $size = $now
   }
+  Write-Host "沒有等到 $From"
+  Write-Host (Get-ChildItem -LiteralPath $Work | Format-Table Name, Length | Out-String)
+  Write-Host (Get-Printer | ForEach-Object { $_; Get-PrintJob -PrinterObject $_ } | Format-List Name, PortName, PrinterStatus, DocumentName, JobStatus, Size | Out-String)
   return $false
 }
 
@@ -126,7 +129,8 @@ const powershell = (work, args) => new Promise((resolve) => {
 });
 
 test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏覽器連讀卡元件', { skip: !onWindowsCi && '只在 Windows 的 CI 上跑', timeout: 600_000 }, async (t) => {
-  const work = mkdtempSync(join(tmpdir(), 'device-probe-'));
+  // 換成完整的路徑：CI 的暫存資料夾是 RUNNER~1 這種短檔名，拿來當印表機的連接埠不保險。
+  const work = realpathSync.native(mkdtempSync(join(tmpdir(), 'device-probe-')));
   t.after(() => rmSync(work, { recursive: true, force: true }));
 
   writeFileSync(join(work, 'e2e.ps1'), `\ufeff${E2E}`);
@@ -145,9 +149,9 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
   t.after(() => servers.forEach((server) => { server.closeAllConnections(); server.close(); }));
 
   const ran = await powershell(work, ['-Step', 'run']);
-  const result = readFileSync(join(work, 'result.txt'), 'utf8');
-  t.diagnostic(`${ran.output}\n${result}\n${readdirSync(work).join(' ')}`);
   assert.equal(ran.code, 0, ran.output);
+  const result = readFileSync(join(work, 'result.txt'), 'utf8');
+  t.diagnostic(`${ran.output}\n${readdirSync(work).join(' ')}`);
 
   // 列印：從選的那一台印出來（不是預設的那一台），各是一份 3 頁的 PDF。
   for (const label of ['直接送印表機', 'Chrome 列印', 'Edge 列印']) assert.match(result, new RegExp(`${label}：通過（按下到開始印約 [\\d.]+ 秒；造字：方框）\\r?\\n`), label);
