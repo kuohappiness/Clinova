@@ -47,6 +47,9 @@ playwright-report/
 *.csv
 *.xml
 
+# 實機測試的結果
+/tools/device-probe/result-*.txt
+
 # 作業系統與編輯器
 .DS_Store
 Thumbs.db

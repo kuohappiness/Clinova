@@ -131,6 +131,7 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/setup.test.mjs
+      - run: node --test tests/device-probe.test.mjs
 
   gate:
     needs: [scope, docs, check, app, history, windows]

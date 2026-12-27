@@ -34,7 +34,7 @@
 | `check` | 檢查工具與 hook 的測試（Node 22）；只改純文件時跳過 |
 | `app` | 系統程式（Node 26）：套件和鎖檔對得上、型別、模組界線、測試、打包，再用真的瀏覽器跑一次；只改純文件時跳過 |
 | `history` | 每次都跑：整段歷史的外流檢查 |
-| `windows` | 在 Windows 上跑安裝步驟與 git hook 的測試；只改純文件時跳過 |
+| `windows` | 在 Windows 上跑安裝步驟、git hook 與[實機測試程式](../../tools/device-probe/README.md)的測試；只改純文件時跳過 |
 | `gate` | 上面都過才綠。`main` 的保護規則要它綠燈 |
 
 新的 job 都要加進 `gate` 的 `needs`（`tests/status-board.test.mjs` 會查）。`handoff.yml` 在 PR 的說明改了時重跑，也是必過的檢查。
