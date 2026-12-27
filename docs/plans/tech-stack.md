@@ -58,6 +58,8 @@
 2. Chrome 與 Edge 都能呼叫官方的讀卡元件。
 3. 一台電腦查到的雲端藥歷，另一台看得到（[參考資料](../references/cloud-medication-tools.md)）。
 
+第 1、2 項用 [`tools/device-probe/`](../../tools/device-probe/README.md) 測：不用安裝東西，在接著印表機與讀卡機的電腦上點兩下就跑。讀卡只試到「瀏覽器連不連得上」，真的讀到測試卡要另外測；第 3 項還沒有測試程式。
+
 ## 開工時一起做
 
 第一個模組開工時：照 [modules/README.md](../../modules/README.md) 放，並決定資料表怎麼建立與升級。

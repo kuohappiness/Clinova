@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>列印測試</title>
+<style>
+  @page { margin: 8mm; }
+  body { margin: 0; font-family: MingLiU, "細明體", monospace; }
+  section { break-after: page; }
+  section:last-child { break-after: auto; }
+  pre { margin: 0; font-family: inherit; line-height: 1.25; }
+</style>
+<body>
+<script>
+  // 由 probe.ps1 的本機伺服器提供。先回報「準備好」（開始計時），再列印，印完回報。
+  const post = (step) => fetch('result', { method: 'POST', body: JSON.stringify({ step }) });
+  (async () => {
+    const documents = await (await fetch('documents.json')).json();
+    for (const { lines } of documents) {
+      const section = document.createElement('section');
+      for (const { text, size } of lines) {
+        const line = document.createElement('pre');
+        line.textContent = text;
+        line.style.fontSize = `${size}pt`;
+        section.append(line);
+      }
+      document.body.append(section);
+    }
+    await post('ready');
+    window.print();
+    await post('printed');
+  })();
+</script>
+</body>
+</html>

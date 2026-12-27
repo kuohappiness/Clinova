@@ -1,0 +1,197 @@
+// tools/device-probe 的測試：到實機跑之前，先在 Windows 執行機上用虛擬印表機與假的讀卡元件整套跑一次。
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const TOOL = fileURLToPath(new URL('../tools/device-probe/', import.meta.url));
+const read = (name) => readFileSync(join(TOOL, name), 'utf8');
+/** 會加印表機與信任憑證，只在用完就丟的 CI 執行機上跑。 */
+const onWindowsCi = process.platform === 'win32' && process.env.CI === 'true';
+
+test('probe.ps1 開頭有 BOM，舊版 PowerShell 才認得中文', () => {
+  assert.deepEqual([...readFileSync(join(TOOL, 'probe.ps1')).subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+});
+
+test('三份文件都標明虛構，表格每一列一樣寬', () => {
+  const documents = JSON.parse(read('documents.json'));
+  assert.deepEqual(documents.map(({ id }) => id), ['record', 'prescription', 'certificate']);
+  const width = (text) => [...text].reduce((sum, char) => sum + (char.codePointAt(0) > 0x7f ? 2 : 1), 0);
+  for (const { id, lines } of documents) {
+    assert.match(lines[0].text, /虛構/, id);
+    const table = lines.filter(({ text }) => /^[+|]/.test(text));
+    assert.ok(table.length > 4, id);
+    assert.equal(new Set(table.map(({ text }) => width(text))).size, 1, id);
+  }
+});
+
+test('不會叫起、初始化讀卡元件，也不會改它的設定', () => {
+  const source = read('probe.ps1') + read('card.html') + read('start.cmd');
+  assert.doesNotMatch(source, /cshis6:\/\/|\/Initial|\/Finalize|\/settings\/|msiexec|Set-ItemProperty|SetDefaultPrinter/i);
+  // 送出去的只有回報給自己的那一個 POST，其餘都是 GET。
+  assert.equal(read('card.html').match(/method:/g)?.length, 1);
+});
+
+/** 準備虛擬印表機與測試憑證，再自動回答問題、把 probe.ps1 整套跑完。 */
+const E2E = String.raw`param([string]$Step, [string]$Tool, [string]$Work)
+$ErrorActionPreference = 'Stop'
+if ($env:CI -ne 'true') { throw '只能在 CI 上跑' }
+
+$pdfPrinter = 'Clinova 測試 PDF'
+$rawPrinter = 'Clinova 測試 RAW'
+$pdfPath = Join-Path $Work 'printed.pdf'
+$rawPath = Join-Path $Work 'raw.bin'
+
+if ($Step -eq 'prepare') {
+  foreach ($item in @(@($pdfPrinter, 'Microsoft Print To PDF', $pdfPath), @($rawPrinter, 'Generic / Text Only', $rawPath))) {
+    if (-not (Get-PrinterDriver -Name $item[1] -ErrorAction SilentlyContinue)) { Add-PrinterDriver -Name $item[1] }
+    # 連接埠是一個檔案：印出來的東西直接存檔，不跳視窗。
+    Add-PrinterPort -Name $item[2]
+    Add-Printer -Name $item[0] -DriverName $item[1] -PortName $item[2]
+  }
+  # 預設印表機是另一台，才證明得了瀏覽器用的是選的那一台。
+  Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $rawPrinter } | Invoke-CimMethod -MethodName SetDefaultPrinter | Out-Null
+
+  $certificate = New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation 'Cert:\LocalMachine\My'
+  $password = ConvertTo-SecureString 'test' -AsPlainText -Force # leak-ok: 只給 CI 上臨時產生的憑證用
+  [void](Export-PfxCertificate -Cert $certificate -FilePath (Join-Path $Work 'localhost.pfx') -Password $password)
+  $public = Join-Path $Work 'localhost.cer'
+  [void](Export-Certificate -Cert $certificate -FilePath $public)
+  [void](Import-Certificate -FilePath $public -CertStoreLocation 'Cert:\LocalMachine\Root')
+  exit 0
+}
+
+. (Join-Path $Tool 'probe.ps1')
+$script:ResultPath = Join-Path $Work 'result.txt'
+$script:Printed = New-Object System.Collections.Queue
+foreach ($name in @('direct', 'chrome', 'edge')) { $script:Printed.Enqueue($name) }
+
+# 等檔案寫完（大小不再變、也沒有人開著），再搬走，下一次才不會看到上一次的。
+function Save-Printed([string]$From, [string]$To) {
+  $size = -1
+  for ($i = 0; $i -lt 120; $i++) {
+    Start-Sleep -Milliseconds 500
+    if (-not (Test-Path -LiteralPath $From)) { continue }
+    $now = (Get-Item -LiteralPath $From).Length
+    if ($now -gt 0 -and $now -eq $size) { try { Move-Item -LiteralPath $From -Destination $To -Force; return $true } catch { } }
+    $size = $now
+  }
+  return $false
+}
+
+# 蓋掉 Read-Host：代替坐在電腦前的人回答。
+function Read-Host([string]$Prompt) {
+  switch -Regex ($Prompt) {
+    '^輸入 1 全部測' { return '1' }
+    '^輸入前面的數字' {
+      $names = @(Get-WmiObject Win32_Printer | ForEach-Object { $_.Name })
+      return [string]([array]::IndexOf($names, $pdfPrinter) + 1)
+    }
+    '^【點陣式快速列印】' { return 'S' }
+    '^【' { return '' }
+    '^印表機一開始動' {
+      if (Save-Printed $pdfPath (Join-Path $Work ($script:Printed.Dequeue() + '.pdf'))) { return '' }
+      return 'N'
+    }
+    '跳出選印表機' { return 'N' }
+    '^處方藥單「造字測試」' { return '2' }
+    default { return 'Y' }
+  }
+}
+
+# 造字檔：這台沒有繁體中文的，登錄一個假的，確認讀得到路徑、大小與日期。
+Write-Host ('EUDC: ' + ((Get-ChildItem HKCU:\EUDC | ForEach-Object { $_.PSChildName + '=' + $_.GetValue('SystemDefaultEUDCFont') }) -join ' '))
+[IO.File]::WriteAllBytes((Join-Path $Work 'fake.tte'), (New-Object byte[] 1234))
+[void](New-Item -Path 'HKCU:\EUDC\950' -Force)
+Set-ItemProperty -Path 'HKCU:\EUDC\950' -Name SystemDefaultEUDCFont -Value (Join-Path $Work 'fake.tte')
+
+Send-RawPrint $rawPrinter
+$rawCopy = Join-Path $Work 'raw-copy.bin'
+if (-not (Save-Printed $rawPath $rawCopy)) { throw '快速列印沒有輸出' }
+Invoke-Probe
+Move-Item -LiteralPath $rawCopy -Destination $rawPath -Force
+exit 0
+`;
+
+const powershell = (work, args) => new Promise((resolve) => {
+  const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(work, 'e2e.ps1'), '-Tool', TOOL, '-Work', work, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  child.on('close', (code) => resolve({ code, output }));
+});
+
+test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏覽器連讀卡元件', { skip: !onWindowsCi && '只在 Windows 的 CI 上跑', timeout: 600_000 }, async (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'device-probe-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+
+  writeFileSync(join(work, 'e2e.ps1'), `\ufeff${E2E}`);
+  const prepared = await powershell(work, ['-Step', 'prepare']);
+  assert.equal(prepared.code, 0, prepared.output);
+
+  // 假的讀卡元件：憑證受信任；只有 5066 的狀態准許 localhost 的網頁讀。
+  const requests = [];
+  const component = { pfx: readFileSync(join(work, 'localhost.pfx')), passphrase: 'test' };
+  const servers = [5066, 7777].map((port) => createServer(component, (request, response) => {
+    requests.push(`${port} ${request.method} ${request.url}`);
+    if (request.url === '/api/common/v1/Status') response.setHeader('access-control-allow-origin', request.headers.origin ?? '');
+    response.setHeader('content-type', 'application/json');
+    response.end('{"statusCode":0}');
+  }).listen(port, '127.0.0.1'));
+  t.after(() => servers.forEach((server) => { server.closeAllConnections(); server.close(); }));
+
+  const ran = await powershell(work, ['-Step', 'run']);
+  const result = readFileSync(join(work, 'result.txt'), 'utf8');
+  t.diagnostic(`${ran.output}\n${result}\n${readdirSync(work).join(' ')}`);
+  assert.equal(ran.code, 0, ran.output);
+
+  // 列印：從選的那一台印出來（不是預設的那一台），各是一份 3 頁的 PDF。
+  for (const label of ['直接送印表機', 'Chrome 列印', 'Edge 列印']) assert.match(result, new RegExp(`${label}：通過（按下到開始印約 [\\d.]+ 秒；造字：方框）\\r?\\n`), label);
+  assert.match(result, /點陣式快速列印：跳過/);
+  for (const name of ['direct', 'chrome', 'edge']) {
+    const pdf = readFileSync(join(work, `${name}.pdf`), 'latin1');
+    assert.match(pdf, /^%PDF/, name);
+    assert.equal(pdf.match(/\/Type\s*\/Page\b/g)?.length, 3, name);
+  }
+
+  // 快速列印：送到印表機的內容一個位元組都沒被改。
+  const raw = readFileSync(join(work, 'raw.bin'));
+  assert.deepEqual([...raw.subarray(0, 4)], [0x1b, 0x40, 0x1c, 0x26]);
+  assert.deepEqual([...raw.subarray(-3)], [0x1c, 0x2e, 0x0c]);
+  const prescription = JSON.parse(read('documents.json'))[1].lines.map(({ text }) => `${text}\r\n`).join('');
+  assert.equal(new TextDecoder('big5').decode(raw.subarray(4, -3)), prescription);
+
+  assert.match(prescription, /造字測試：\[\ue000\ue001\ue002\]/);
+
+  // 讀卡元件：兩種瀏覽器都連得到，而且只送 GET。
+  for (const browser of ['Chrome', 'Edge']) {
+    assert.match(result, new RegExp(`${browser} 連 6\\.0：連得到；網頁讀取回應：連得到`));
+    assert.match(result, new RegExp(`${browser} 連健保卡網路服務元件：連得到`));
+  }
+  assert.ok(requests.length >= 6 && requests.every((line) => / GET /.test(line)), requests.join('\n'));
+
+  assert.match(result, /fake\.tte：1,234 位元組，\d{4}-\d\d-\d\d 修改/);
+
+  // 結果不帶電腦名稱與登入帳號；暫存的瀏覽器設定都刪了。
+  for (const secret of [process.env.COMPUTERNAME, process.env.USERNAME]) assert.ok(!result.includes(secret));
+  assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith('clinova-probe-')), []);
+});
+
+test('沒有元件時回報「沒有」，不開瀏覽器；雙擊用的 start.cmd 跑得起來', { skip: !onWindowsCi && '只在 Windows 的 CI 上跑', timeout: 120_000 }, (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'device-probe-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const path = join(work, 'result.txt');
+  const ran = spawnSync('cmd.exe', ['/d', '/c', join(TOOL, 'start.cmd'), '-InventoryOnly', '-ResultPath', path], { input: '\r\n', encoding: 'utf8' });
+  const result = readFileSync(path, 'utf8');
+  t.diagnostic(result);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(result, /Windows：.*版本 \d/);
+  assert.match(result, /控制軟體 6\.0（5066）：沒有/);
+  assert.match(result, /Chrome：沒有元件可以連/);
+  assert.match(result, /== 測完了 ==/);
+  assert.doesNotMatch(result, /== 列印 ==/);
+});
