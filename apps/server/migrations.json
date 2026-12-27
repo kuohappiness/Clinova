@@ -6,5 +6,6 @@
   "0005-patients.sql": "286eebd2fe373dcfd8504baaa15ffaea4313fcff45c5c29c0c842e7bba07ee68",
   "0006-registration.sql": "d3b87c119f0c3625f4e449e9d8dbb2ab16da8d9b29eea164ed4536f719151515",
   "0007-visits.sql": "3089755898a2c76c6e409e4adc162c35b6aff09ad180651e605c3377883c69a1",
-  "0008-imports.sql": "ceaf0a0f1fe6e2d7e9a7123744bee273a124bf9d318025dc5e47ce3b40ec58fd"
+  "0008-imports.sql": "ceaf0a0f1fe6e2d7e9a7123744bee273a124bf9d318025dc5e47ce3b40ec58fd",
+  "0009-codes-short-code-and-legacy.sql": "f6c096e93eb9769ce5be02f78df0cfb09ee58e55821b24f83fffc98d77f36d14"
 }

@@ -1,7 +1,7 @@
 {
   "name": "@clinova/codes",
   "version": "0.0.0",
-  "description": "官方代碼與自訂品項的資料；現在只有資料表",
+  "description": "官方代碼與自訂品項的資料；匯入官方的代碼檔",
   "private": true,
   "type": "module",
   "exports": {
