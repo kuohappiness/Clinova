@@ -19,15 +19,18 @@
     }
   };
   (async () => {
-    const [console6, console6Api, cardService] = await Promise.all([
+    // 名稱確定指到這台電腦時，probe.ps1 才會加 ?name。
+    const useName = location.search === '?name';
+    const [console6, console6Api, cardService, cardServiceName] = await Promise.all([
       // no-cors：連得上而且憑證受信任就算成功，看不到內容。
       attempt('https://localhost:5066/api/swagger/index.html', { mode: 'no-cors' }),
       // 網頁讀得到回應才算成功。只看有沒有狀態碼這個欄位，其餘內容不留。
       attempt('https://localhost:5066/api/common/v1/Status', {}, async (response) =>
-        Number.isInteger((await response.json()).statusCode) ? 'reached' : 'failed'),
+        Number.isInteger((await response.json()).statusCode) ? 'reached' : 'unexpected'),
       attempt('https://localhost:7777/', { mode: 'no-cors' }),
+      useName ? attempt('https://iccert.nhi.gov.tw:7777/', { mode: 'no-cors' }) : 'skipped',
     ]);
-    await fetch('result', { method: 'POST', body: JSON.stringify({ console6, console6Api, cardService }) });
+    await fetch('result', { method: 'POST', body: JSON.stringify({ console6, console6Api, cardService, cardServiceName }) });
   })();
 </script>
 </body>

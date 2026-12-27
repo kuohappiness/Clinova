@@ -56,12 +56,16 @@ if ($Step -eq 'prepare') {
   # 預設印表機是另一台，才證明得了瀏覽器用的是選的那一台。
   Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $rawPrinter } | Invoke-CimMethod -MethodName SetDefaultPrinter | Out-Null
 
-  $certificate = New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation 'Cert:\LocalMachine\My'
   $password = ConvertTo-SecureString 'test' -AsPlainText -Force # leak-ok: 只給 CI 上臨時產生的憑證用
-  [void](Export-PfxCertificate -Cert $certificate -FilePath (Join-Path $Work 'localhost.pfx') -Password $password)
-  $public = Join-Path $Work 'localhost.cer'
-  [void](Export-Certificate -Cert $certificate -FilePath $public)
-  [void](Import-Certificate -FilePath $public -CertStoreLocation 'Cert:\LocalMachine\Root')
+  foreach ($name in @('localhost', 'iccert.nhi.gov.tw')) {
+    $certificate = New-SelfSignedCertificate -DnsName $name -CertStoreLocation 'Cert:\LocalMachine\My'
+    [void](Export-PfxCertificate -Cert $certificate -FilePath (Join-Path $Work "$name.pfx") -Password $password)
+    $public = Join-Path $Work "$name.cer"
+    [void](Export-Certificate -Cert $certificate -FilePath $public)
+    [void](Import-Certificate -FilePath $public -CertStoreLocation 'Cert:\LocalMachine\Root')
+  }
+  # 真的元件安裝時，也是把這個名稱指到自己這台。
+  Add-Content -LiteralPath "$env:SystemRoot\System32\drivers\etc\hosts" -Value '127.0.0.1 iccert.nhi.gov.tw'
   exit 0
 }
 
@@ -74,7 +78,8 @@ if ($Step -eq 'unit') {
   $good = @{ Printed = $true; Seconds = 2; Dialog = $false; RightPrinter = $true; Complete = $true; Clear = $true; Aligned = $true; FastEnough = $true; Eudc = '方框' }
   $tail = '（按下到開始印約 2.0 秒；造字：方框）'
   Assert-Equal (Get-PrintVerdict $good) "通過$tail"
-  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Seconds = 60 }) '不通過：沒有印出來'
+  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Dialog = $false; Elsewhere = $false }) '不通過：沒有從選的那一台印出來'
+  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Dialog = $true; Elsewhere = $true }) '不通過：沒有從選的那一台印出來、有跳出視窗、從別台印表機印出來'
   foreach ($case in @(@('Dialog', '有跳出視窗'), @('RightPrinter', '從別台印表機印出來'), @('Complete', '張數或內容不完整'), @('Clear', '字看不清楚'), @('Aligned', '表格沒對齊'), @('FastEnough', '太慢'))) {
     $bad = $good.Clone()
     $bad[$case[0]] = -not $bad[$case[0]]
@@ -83,6 +88,9 @@ if ($Step -eq 'unit') {
 
   Assert-Equal (Protect-Text '\\SERVER\Laser') '（網路）\Laser'
   Assert-Equal (Protect-Text 'Laser at 192.0.2.7') 'Laser at （位址）'
+  Assert-Equal (Protect-Text '櫃台192.0.2.7') '櫃台（位址）'
+  $usersRoot = 'C:\' + 'Users\'
+  Assert-Equal (Protect-Text ($usersRoot + 'ab\x.tte')) ($usersRoot + '（已隱去）\x.tte')
   Assert-Equal (Protect-Text ($env:COMPUTERNAME + ' ' + $env:USERNAME)) '（已隱去） （已隱去）'
 
   # 名稱不對的資料夾不刪。
@@ -92,6 +100,32 @@ if ($Step -eq 'unit') {
   try { Stop-ProbeBrowser $keep } catch { $refused = $true }
   Assert-Equal $refused $true
   Assert-Equal (Test-Path -LiteralPath $keep) $true
+
+  # 某一段出錯：寫下來，後面照跑；結果檔寫不進去就換地方，前面的都還在。
+  $script:ResultPath = Join-Path $Work 'unit.txt'
+  Invoke-Section '會壞的' { throw '故意' }
+  Invoke-Section '後面的' { Add-Line '有跑到' }
+  Assert-Equal ((Get-Content -LiteralPath $script:ResultPath -Encoding UTF8) -join '/') '/== 會壞的 ==/查不到或沒有測完，這一段出現錯誤：故意//== 後面的 ==/有跑到'
+  $script:ResultPath = Join-Path $Work 'no-such-folder\unit.txt'
+  Add-Line '換地方'
+  Assert-Equal (@(Get-Content -LiteralPath $script:ResultPath -Encoding UTF8)[-2..-1] -join '/') '有跑到/換地方'
+  Remove-Item -LiteralPath $script:ResultPath
+
+  # 全形的回答也收；一直答不對就停，不當成有答。
+  function Read-Host([string]$Prompt) { return $script:Reply }
+  $script:Reply = 'ｙ'
+  Assert-Equal (Read-YesNo '問題') $true
+  $script:Reply = '?'
+  $script:StepRan = $false
+  Invoke-Section '沒答' { Invoke-PrintStep '測試' '1' 'P' { $script:StepRan = $true; '通過' } }
+  Assert-Equal $script:StepRan $false
+  # 快速列印直接按 Enter 是跳過；輸入 P 才印。
+  $script:Reply = ''
+  Invoke-PrintStep '測試' '1' 'P' { $script:StepRan = $true; '通過' }
+  Assert-Equal $script:StepRan $false
+  $script:Reply = 'P'
+  Invoke-PrintStep '測試' '1' 'P' { $script:StepRan = $true; '通過' }
+  Assert-Equal $script:StepRan $true
 
   # 小伺服器：少了那段隨機的路徑、名單以外的檔、別台電腦連的位址都拿不到東西。
   $server = Start-ProbeServer
@@ -138,7 +172,7 @@ function Read-Host([string]$Prompt) {
       $names = @(Get-WmiObject Win32_Printer | ForEach-Object { $_.Name })
       return [string]([array]::IndexOf($names, $pdfPrinter) + 1)
     }
-    '^【點陣式快速列印】' { return 'S' }
+    '^【點陣式快速列印】' { return '' }
     '^【' { return '' }
     '^印表機一開始動' {
       if (Save-Printed $pdfPath (Join-Path $Work ($script:Printed.Dequeue() + '.pdf'))) { return '' }
@@ -146,7 +180,8 @@ function Read-Host([string]$Prompt) {
     }
     '跳出選印表機' { return 'N' }
     '^處方藥單「造字測試」' { return '2' }
-    default { return 'Y' }
+    '(都有印|看得清楚嗎|有對齊嗎|印出來的嗎|可以接受嗎).*\(Y/N\)$' { return 'Y' }
+    default { throw "測試不認得的問題：$Prompt" }
   }
 }
 
@@ -159,7 +194,12 @@ Set-ItemProperty -Path 'HKCU:\EUDC\950' -Name SystemDefaultEUDCFont -Value (Join
 Send-RawPrint $rawPrinter
 $rawCopy = Join-Path $Work 'raw-copy.bin'
 if (-not (Save-Printed $rawPath $rawCopy)) { throw '快速列印沒有輸出' }
+# 平常用的瀏覽器：另一個設定資料夾，整套跑完還要活著。
+$daily = Start-Process -FilePath (Find-Browser 'chrome.exe') -ArgumentList @(('--user-data-dir=' + (Join-Path $Work 'daily')), '--no-first-run', 'about:blank') -PassThru
 Invoke-Probe
+if ($daily.HasExited) { throw '把平常用的瀏覽器關掉了' }
+& taskkill.exe /PID $daily.Id /T /F | Out-Null
+Start-Sleep -Seconds 2
 Move-Item -LiteralPath $rawCopy -Destination $rawPath -Force
 exit 0
 `;
@@ -181,12 +221,11 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
   const prepared = await powershell(work, ['-Step', 'prepare']);
   assert.equal(prepared.code, 0, prepared.output);
 
-  // 假的讀卡元件：憑證受信任；只有 5066 的狀態准許 localhost 的網頁讀。
+  // 假的讀卡元件，憑證都受信任，但 7777 的只發給官方名稱，用 localhost 連要失敗；5066 的狀態只准 Chrome 的網頁讀。
   const requests = [];
-  const component = { pfx: readFileSync(join(work, 'localhost.pfx')), passphrase: 'test' };
-  const servers = [5066, 7777].map((port) => createServer(component, (request, response) => {
+  const servers = [[5066, 'localhost'], [7777, 'iccert.nhi.gov.tw']].map(([port, name]) => createServer({ pfx: readFileSync(join(work, `${name}.pfx`)), passphrase: 'test' }, (request, response) => {
     requests.push(`${port} ${request.method} ${request.url}`);
-    if (request.url === '/api/common/v1/Status') response.setHeader('access-control-allow-origin', request.headers.origin ?? '');
+    if (request.url === '/api/common/v1/Status' && !/Edg\//.test(request.headers['user-agent'])) response.setHeader('access-control-allow-origin', request.headers.origin ?? '');
     response.setHeader('content-type', 'application/json');
     response.end('{"statusCode":0}');
   }).listen(port, '127.0.0.1'));
@@ -204,6 +243,8 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
     const pdf = readFileSync(join(work, `${name}.pdf`), 'latin1');
     assert.match(pdf, /^%PDF/, name);
     assert.equal(pdf.match(/\/Type\s*\/Page\b/g)?.length, 3, name);
+    // 三張白紙只有幾 KB。
+    assert.ok(pdf.length > 50_000, `${name} ${pdf.length}`);
   }
 
   // 快速列印：送到印表機的內容一個位元組都沒被改。
@@ -211,18 +252,19 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
   assert.deepEqual([...raw.subarray(0, 4)], [0x1b, 0x40, 0x1c, 0x26]);
   assert.deepEqual([...raw.subarray(-3)], [0x1c, 0x2e, 0x0c]);
   const prescription = JSON.parse(read('documents.json'))[1].lines.map(({ text }) => `${text}\r\n`).join('');
-  assert.equal(new TextDecoder('big5').decode(raw.subarray(4, -3)), prescription);
+  assert.equal(new TextDecoder('big5').decode(raw.subarray(4, -3)), `列印方式：點陣式快速列印\r\n${prescription}`);
 
   assert.match(prescription, /造字測試：\[\ue000\ue001\ue002\]/);
 
-  // 讀卡元件：兩種瀏覽器都連得到，而且只送 GET。
-  for (const browser of ['Chrome', 'Edge']) {
-    assert.match(result, new RegExp(`${browser} 連 6\\.0：連得到；網頁讀取回應：連得到`));
-    assert.match(result, new RegExp(`${browser} 連健保卡網路服務元件：連得到`));
-  }
+  // 讀卡元件：連得到、連不到、讀不到都分得出來，而且只送 GET。
+  assert.match(result, /Chrome 連 6\.0：連得到；網頁讀取回應：讀得到\r?\n/);
+  assert.match(result, /Edge 連 6\.0：連得到；網頁讀取回應：讀不到（6\.0 的允許名單/);
+  for (const browser of ['Chrome', 'Edge']) assert.match(result, new RegExp(`${browser} 連健保卡網路服務元件：官方網址 連得到；localhost 連不到`));
   assert.ok(requests.length >= 6 && requests.every((line) => / GET /.test(line)), requests.join('\n'));
 
   assert.match(result, /fake\.tte：1,234 位元組，\d{4}-\d\d-\d\d 修改/);
+
+  assert.doesNotMatch(result, /注意：Windows 的預設印表機/);
 
   // 結果不帶電腦名稱與登入帳號；暫存的瀏覽器設定都刪了。
   for (const secret of [process.env.COMPUTERNAME, process.env.USERNAME]) assert.ok(!result.includes(secret));
