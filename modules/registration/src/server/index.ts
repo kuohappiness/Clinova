@@ -21,6 +21,11 @@ export async function setStatus(trx: DatabaseTransaction, registration: { id: st
   return { version: await updateRow(registrations, 'registration.registration', registration, { status }), previous: before?.status };
 }
 
+/** 先鎖住掛號，不改內容。要動就診的流程都先鎖掛號、再動就診，兩邊同時存才不會互相卡住。 */
+export async function lockRegistration(trx: DatabaseTransaction, id: string): Promise<void> {
+  await trx.withTables<RegistrationTables>().selectFrom('registration.registration').select('id').where('id', '=', id).forUpdate().execute();
+}
+
 /** 更正掛錯的病人、日期、健保或純自費；沒寫的不改。 */
 export interface Correction {
   patient_id?: string;

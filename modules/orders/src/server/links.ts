@@ -37,7 +37,7 @@ export async function checkLinks(trx: DatabaseTransaction, visitId: string, same
   const courses = await orders.selectFrom('orders.course').select(['id', 'patient_id'])
     .where('id', 'in', withNone(items.flatMap(({ course_id }) => course_id ?? []))).orderBy('id').forShare().execute();
   const executions = await orders.selectFrom('orders.execution').select(['id', 'patient_id', 'order_item_id']).where('order_item_id', 'in', withNone(itemIds)).execute();
-  const dispensings = await orders.selectFrom('orders.dispensing').select(['id', 'patient_id', 'order_item_id', 'prescription_id', 'nth'])
+  const dispensings = await orders.selectFrom('orders.dispensing').select(['id', 'patient_id', 'visit_id', 'order_item_id', 'prescription_id', 'nth', 'imported'])
     .where((where) => where.or([
       where('order_item_id', 'in', withNone(itemIds)),
       where('prescription_id', 'in', withNone(prescriptions.map(({ id }) => id))),
@@ -60,12 +60,14 @@ export async function checkLinks(trx: DatabaseTransaction, visitId: string, same
   }
   for (const row of items) link('處方', row, '療程', courseOf.get(row.course_id ?? ''));
 
-  for (const { id, order_item_id, prescription_id, nth } of dispensings) {
+  for (const { id, visit_id, order_item_id, prescription_id, nth, imported } of dispensings) {
+    // 沒寫是哪一項，就擋不到同一次領兩遍、刪掉領過的處方。刪處方時清成空白的，不是這次存檔新弄出來的。
+    if (order_item_id === null && visit_id === visitId && !imported) problems.push(`調劑 ${id} 沒有寫是哪一項處方`);
     // 處方已經刪掉、又沒有處方箋的，不知道可以領幾次。
     if (order_item_id === null && prescription_id === null) continue;
     const item = order_item_id === null ? undefined : itemOf.get(order_item_id);
     const times = sheetOf.get((item ? item.prescription_id : prescription_id) ?? '')?.times ?? 1;
-    if (nth > times) problems.push(`調劑 ${id} 是第 ${nth} 次領，這項處方只能領 ${times} 次`);
+    if (nth > times) problems.push(`調劑 ${id} 是第 ${nth} 次領，超過可調劑次數`);
   }
   const selfPaid = new Set(items.filter(({ funding }) => funding === 'self').map(({ id }) => id));
   const ofSelfPaid = (rows: { id: string; order_item_id: string | null }[]) => rows.filter((row) => row.order_item_id !== null && selfPaid.has(row.order_item_id)).map(({ id }) => id);

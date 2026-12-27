@@ -11,22 +11,26 @@ export interface Actor {
 
 /** 在一次交易裡存檔：全部成功或全部退回。資料庫照 actor 填建立與修改的帳號、電腦；不經過這裡就存檔會被擋。 */
 export function saveAs<Tables, Result>(db: Kysely<Tables>, { account, host }: Actor, work: (trx: Transaction<Tables>) => Promise<Result>): Promise<Result> {
-  return db.transaction().execute(async (trx) => {
+  const saved = db.transaction().execute(async (trx) => {
     // 第三個參數 true：只在這次交易有效，連線還回去給別人用時不會留著。
     await sql`select set_config('clinova.account', ${account}, true), set_config('clinova.host', ${host}, true)`.execute(trx);
     return work(trx);
   });
+  // 兩邊互相等對方時，資料庫會取消其中一邊、整個退回：和有人先改過一樣，重新讀取再存就好。
+  return saved.catch((error: unknown) => { throw (error as { code?: unknown } | null)?.code === DEADLOCK ? new ChangedError({ cause: error }) : error; });
 }
 
 /** 讀了之後有人先改過或刪掉。帶著 409，主程式會把說明送到畫面。 */
 export class ChangedError extends Error {
   override name = 'ChangedError';
   statusCode = 409;
-  constructor() {
-    super('剛才有人改過，請重新讀取後再存');
+  constructor(options?: ErrorOptions) {
+    super('剛才有人改過，請重新讀取後再存', options);
   }
 }
 
+/** 資料庫發現兩邊互相等對方時的代碼。 */
+const DEADLOCK = '40P01';
 /** core.touch() 發現版本不對時的代碼。 */
 const CHANGED = 'V0001';
 

@@ -21,9 +21,10 @@ export interface OtherVisit {
  *  direction 是 both 時，也列出這次就診做的、領的、用到的是哪幾次開的。 */
 export async function otherVisits(trx: DatabaseTransaction, { visitId, orderItemId }: VisitPart, direction: 'later' | 'both' = 'later'): Promise<OtherVisit[]> {
   const orders = trx.withTables<OrdersTables>();
-  const items = await orders.selectFrom('orders.order_item').select('id').where('visit_id', '=', visitId).$if(orderItemId !== undefined, (query) => query.where('id', '=', orderItemId!)).execute();
+  const items = await orders.selectFrom('orders.order_item').select(['id', 'prescription_id']).where('visit_id', '=', visitId).$if(orderItemId !== undefined, (query) => query.where('id', '=', orderItemId!)).execute();
   const itemIds = withNone(items.map(({ id }) => id));
-  // 只刪一項處方時，處方箋與療程都還在，不用看。
+  // 只刪一項處方時，處方箋與療程都還在，不用看；轉入的調劑只寫了處方箋的，可能領的就是這一項，要算。
+  const itemSheets = withNone(items.flatMap(({ prescription_id }) => prescription_id ?? []));
   const [prescriptions, courses] = orderItemId !== undefined ? [[], []] : [
     await orders.selectFrom('orders.prescription').select('id').where('visit_id', '=', visitId).execute(),
     await orders.selectFrom('orders.course').select('id').where('visit_id', '=', visitId).execute(),
@@ -31,7 +32,7 @@ export async function otherVisits(trx: DatabaseTransaction, { visitId, orderItem
   const found = [
     ...await orders.selectFrom('orders.execution').select(['visit_id as id', 'visit_date', 'visit_id']).where('order_item_id', 'in', itemIds).execute(),
     ...await orders.selectFrom('orders.dispensing').select(['visit_ref as id', 'visit_date', 'visit_id'])
-      .where((where) => where.or([where('order_item_id', 'in', itemIds), where('prescription_id', 'in', withNone(prescriptions.map(({ id }) => id)))])).execute(),
+      .where((where) => where.or([where('order_item_id', 'in', itemIds), where.and([where('order_item_id', 'is', null), where('prescription_id', 'in', itemSheets)]), where('prescription_id', 'in', withNone(prescriptions.map(({ id }) => id)))])).execute(),
     ...await orders.selectFrom('orders.order_item').select(['visit_id as id', 'visit_date', 'visit_id']).where('course_id', 'in', withNone(courses.map(({ id }) => id))).execute(),
   ];
   if (direction === 'both') {

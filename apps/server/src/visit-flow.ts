@@ -4,8 +4,8 @@ import { deleteChargesOn, leaveVisit, nhiPointsOn } from '@clinova/billing/serve
 import type { DatabaseTransaction } from '@clinova/database';
 import { checkLinks, deleteItem, deleteVisitOrders, type OtherVisit, otherVisits, recordsOf } from '@clinova/orders/server';
 import { samePersonIds } from '@clinova/patients/server';
-import { addRegistration, correct, type Correction, deleteRegistration, DONE, type NewRegistration, setStatus } from '@clinova/registration/server';
-import { addEmptyVisit, type ClaimedVisit, claimVisit, deleteVisitRow, setCompleted, visitIdOf } from '@clinova/visits/server';
+import { addRegistration, correct, type Correction, deleteRegistration, DONE, lockRegistration, type NewRegistration, setStatus } from '@clinova/registration/server';
+import { addEmptyVisit, type ClaimedVisit, claimVisit, deleteVisitRow, registrationIdOf, setCompleted, visitIdOf } from '@clinova/visits/server';
 
 /** 讀到的那一筆：編號與版本。 */
 interface Read {
@@ -52,12 +52,19 @@ export class OtherVisitsError extends Error {
   }
 }
 
+/** 占住就診。先鎖掛號：改狀態與更正也是先掛號、後就診，順序一樣才不會互相卡住。 */
+async function claim(trx: DatabaseTransaction, visit: Read): Promise<ClaimedVisit> {
+  const registration = await registrationIdOf(trx, visit.id);
+  if (registration !== undefined) await lockRegistration(trx, registration);
+  return claimVisit(trx, visit);
+}
+
 /** 改就診底下的任何東西（病歷、診斷、處方、處方箋、療程、執行、調劑、費用）都包在這裡，同一次存檔的放在同一個 work。
  *  先占住那一筆就診：有人先存過就丟 ChangedError，整個退回；存完再檢查資料庫擋不到的規矩。
  *  收付款不經過這裡，只看自己的版本：櫃台收錢才不會讓醫師存不了檔。
  *  work 裡要再改就診那一筆時，用給的 version。 */
 export async function saveVisit<Result>(trx: DatabaseTransaction, visit: Read, work: (visit: ClaimedVisit) => Promise<Result>): Promise<Result> {
-  const claimed = await claimVisit(trx, visit);
+  const claimed = await claim(trx, visit);
   // 舊資料或拆開合併之後，本來就可能有對不起來的：只擋這次存檔新弄出來的，不然那次就診再也改不了。
   const before = new Set(await visitProblems(trx, claimed));
   const result = await work(claimed);
@@ -68,7 +75,7 @@ export async function saveVisit<Result>(trx: DatabaseTransaction, visit: Read, w
 
 async function visitProblems(trx: DatabaseTransaction, visit: ClaimedVisit): Promise<string[]> {
   const { problems, selfPaid } = await checkLinks(trx, visit.id, await samePersonIds(trx, visit.patient_id));
-  return [...problems, ...(await nhiPointsOn(trx, selfPaid)).map((id) => `費用 ${id} 是健保點數，卻連到自費的項目`)];
+  return [...problems, ...await nhiPointsOn(trx, selfPaid)];
 }
 
 /** 更正掛錯的病人、日期、健保或純自費：改掛號那一筆，底下的由資料庫一路跟著改；回傳掛號的新版本。 */
@@ -79,17 +86,19 @@ export async function correctRegistration(trx: DatabaseTransaction, registration
   return version;
 }
 
-/** 刪一項處方，連到它、它的執行、它的調劑的費用一起刪；發過的藥留著調劑紀錄。 */
-export async function deleteOrderItem(trx: DatabaseTransaction, visit: Read, item: Read): Promise<void> {
-  const { id: visitId } = await claimVisit(trx, visit);
+/** 刪一項處方，連到它、它的執行、它的調劑的費用一起刪；發過的藥留著調劑紀錄。
+ *  回傳就診的新版本：同一次存檔還要改別的，再拿它叫 saveVisit。 */
+export async function deleteOrderItem(trx: DatabaseTransaction, visit: Read, item: Read): Promise<number> {
+  const { id: visitId, version } = await claim(trx, visit);
   await stopIfLinked(trx, { visitId, orderItemId: item.id });
   await deleteChargesOn(trx, await recordsOf(trx, item.id));
   await deleteItem(trx, visitId, item);
+  return version;
 }
 
 /** 刪掉一次掛號、它的就診和底下的全部；收過的錢與發過的藥留著，查得到是誰的。 */
 export async function deleteVisit(trx: DatabaseTransaction, registration: Read, visit: Read): Promise<void> {
-  const claimed = await claimVisit(trx, visit);
+  const claimed = await claim(trx, visit);
   await stopIfLinked(trx, { visitId: claimed.id });
   // 照模組的先後，從後面的刪起。
   await leaveVisit(trx, claimed.id);

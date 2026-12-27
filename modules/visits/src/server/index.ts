@@ -36,6 +36,10 @@ export async function claimVisit(trx: DatabaseTransaction, visit: { id: string; 
   return visits.selectFrom('visits.visit').select(['id', 'version', 'patient_id', 'payer', 'visit_date']).where('id', '=', visit.id).executeTakeFirstOrThrow();
 }
 
+export async function registrationIdOf(trx: DatabaseTransaction, visitId: string): Promise<string | undefined> {
+  return (await trx.withTables<VisitsTables>().selectFrom('visits.visit').select('registration_id').where('id', '=', visitId).executeTakeFirst())?.registration_id;
+}
+
 /** 一次掛號只有一筆就診。 */
 export async function visitIdOf(trx: DatabaseTransaction, registrationId: string): Promise<string> {
   return (await trx.withTables<VisitsTables>().selectFrom('visits.visit').select('id').where('registration_id', '=', registrationId).executeTakeFirstOrThrow()).id;

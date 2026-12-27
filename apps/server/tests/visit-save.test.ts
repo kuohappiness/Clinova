@@ -9,7 +9,7 @@ import { startTestDatabase, type TestDatabase } from '@clinova/testing';
 import type { VisitsTables } from '@clinova/visits/server';
 import { type Kysely, sql } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { correctRegistration, deleteOrderItem, deleteVisit, OtherVisitsError, register, saveVisit, VisitProblemsError } from '../src/visit-flow.ts';
+import { changeStatus, correctRegistration, deleteOrderItem, deleteVisit, OtherVisitsError, register, saveVisit, VisitProblemsError } from '../src/visit-flow.ts';
 
 type Tables = BillingTables & OrdersTables & PatientsTables & RegistrationTables & VisitsTables;
 type Name = keyof Tables & string;
@@ -94,12 +94,13 @@ async function untilWaiting() {
   throw new Error('沒有人在等');
 }
 /** 前面那一個做完 first 先不存，等後面那一個卡住了才存；回傳後面那一個的結果。 */
-async function race<Result>(first: (trx: DatabaseTransaction) => Promise<unknown>, second: () => Promise<Result>): Promise<PromiseSettledResult<Result>> {
+async function race<Result>(first: (trx: DatabaseTransaction) => Promise<unknown>, second: () => Promise<Result>, then?: (trx: DatabaseTransaction) => Promise<unknown>): Promise<PromiseSettledResult<Result>> {
   const results: Promise<PromiseSettledResult<Result>[]>[] = [];
   await save(async (trx) => {
     await first(trx);
     results.push(Promise.allSettled([second()]));
     await untilWaiting();
+    await then?.(trx);
   });
   return (await results[0]!)[0]!;
 }
@@ -108,8 +109,8 @@ test('健保點數掛在自費的項目上：擋下，連處方、執行、調�
   const visit = await addVisit();
   const [self, nhi] = await change(visit, async (trx) => [await item(trx, visit, { funding: 'self' }), await item(trx, visit)]);
   await unchanged(() => change(visit, (trx) => charge(trx, visit, 'nhi_points', { order_item_id: self })), problems('健保點數'));
-  await unchanged(() => change(visit, async (trx) => charge(trx, visit, 'nhi_points', { execution_id: await execute(trx, visit, self) })), problems('健保點數'));
-  await unchanged(() => change(visit, async (trx) => charge(trx, visit, 'nhi_points', { dispensing_id: await dispense(trx, visit, { order_item_id: self }) })), problems('健保點數'));
+  await unchanged(() => change(visit, async (trx) => charge(trx, visit, 'nhi_points', { execution_id: await execute(trx, visit, self) })), problems('健保點數，卻連到自費的執行'));
+  await unchanged(() => change(visit, async (trx) => charge(trx, visit, 'nhi_points', { dispensing_id: await dispense(trx, visit, { order_item_id: self }) })), problems('健保點數，卻連到自費的調劑'));
   await change(visit, async (trx) => {
     await charge(trx, visit, 'self', { order_item_id: self });
     await charge(trx, visit, 'nhi_points', { order_item_id: nhi });
@@ -127,20 +128,20 @@ test('領的次數超過可調劑次數：擋下；沒有處方箋的只能領 1
   await change(later, (trx) => dispense(trx, later, { order_item_id, prescription_id, nth: 2 }));
   await unchanged(() => change(later, (trx) => dispense(trx, later, { order_item_id, prescription_id, nth: 3 })), problems('第 3 次'));
   // 只寫了處方箋、只寫了處方，算法一樣。
-  await unchanged(() => change(later, (trx) => dispense(trx, later, { prescription_id, nth: 3 })), problems('第 3 次'));
+  await unchanged(() => change(later, (trx) => dispense(trx, later, { prescription_id, nth: 3, imported: true })), problems('第 3 次'));
   await unchanged(() => change(later, (trx) => dispense(trx, later, { order_item_id, nth: 3 })), problems('第 3 次'));
   await unchanged(() => change(first, (trx) => edit(trx, 'orders.prescription', prescription_id, { times: 1, kind: 'general' })), problems('第 2 次'));
   const visit = await addVisit();
-  await unchanged(() => change(visit, async (trx) => dispense(trx, visit, { order_item_id: await item(trx, visit), nth: 2 })), problems('只能領 1 次'));
+  await unchanged(() => change(visit, async (trx) => dispense(trx, visit, { order_item_id: await item(trx, visit), nth: 2 })), problems('第 2 次'));
   // 交付的：調劑只寫了處方箋，在別次就診領過，開立的那次改少了也看得到。
   const external = await chronic();
-  await change(external.later, (trx) => dispense(trx, external.later, { prescription_id: external.prescription_id, nth: 3 }));
+  await change(external.later, (trx) => dispense(trx, external.later, { prescription_id: external.prescription_id, nth: 3, imported: true }));
   await unchanged(() => change(external.first, (trx) => edit(trx, 'orders.prescription', external.prescription_id, { times: 2 })), problems('第 3 次'));
   // 處方箋上一項都沒有的也看得到。
   const bare = await addVisit();
   const alone = await change(bare, (trx) => sheet(trx, bare));
   const next = await addVisit({ patient_id: bare.key.patient_id });
-  await change(next, (trx) => dispense(trx, next, { prescription_id: alone, nth: 3 }));
+  await change(next, (trx) => dispense(trx, next, { prescription_id: alone, nth: 3, imported: true }));
   await unchanged(() => change(bare, (trx) => edit(trx, 'orders.prescription', alone, { times: 2 })), problems('第 3 次'));
 });
 
@@ -149,7 +150,7 @@ test('做的、領的處方，或項目連到的療程，不是同一位病人�
   const made = await change(owner, async (trx) => ({ order_item_id: await item(trx, owner), prescription_id: await sheet(trx, owner), course_id: await course(trx, owner) }));
   await unchanged(() => change(stranger, (trx) => execute(trx, stranger, made.order_item_id)), problems(`連到的處方 ${made.order_item_id} 不是同一位`));
   await unchanged(() => change(stranger, (trx) => dispense(trx, stranger, { order_item_id: made.order_item_id })), problems(`連到的處方 ${made.order_item_id} 不是同一位`));
-  await unchanged(() => change(stranger, (trx) => dispense(trx, stranger, { prescription_id: made.prescription_id })), problems(`連到的處方箋 ${made.prescription_id} 不是同一位`));
+  await unchanged(() => change(stranger, (trx) => dispense(trx, stranger, { prescription_id: made.prescription_id, imported: true })), problems(`連到的處方箋 ${made.prescription_id} 不是同一位`));
   await unchanged(() => change(stranger, (trx) => item(trx, stranger, { course_id: made.course_id })), problems(`連到的療程 ${made.course_id} 不是同一位`));
 });
 
@@ -170,7 +171,7 @@ test('病歷合併前開的，合併後用另一個病歷號來做或領，連�
   for (const visit of [first, other]) await change(visit, (trx) => charge(trx, visit, 'copay'));
   for (const work of [
     (trx: DatabaseTransaction) => execute(trx, other, order_item_id), (trx: DatabaseTransaction) => dispense(trx, other, { order_item_id, nth: 3 }),
-    (trx: DatabaseTransaction) => dispense(trx, other, { prescription_id }), (trx: DatabaseTransaction) => item(trx, other, { course_id }),
+    (trx: DatabaseTransaction) => dispense(trx, other, { prescription_id, imported: true }), (trx: DatabaseTransaction) => item(trx, other, { course_id }),
   ]) await unchanged(() => change(other, work), problems('不是同一位'));
 });
 
@@ -268,6 +269,72 @@ test('別次就診做過或領過的處方刪不掉，列出是哪幾次；也�
   await unchanged(() => save((trx) => deleteItem(trx, first.id, stale)), { constraint: 'execution_order_item_id_fkey' });
 });
 
+test('調劑沒有寫是哪一項處方：新輸入的擋下；轉入的放得下，但那張處方箋上的處方就不能刪', async () => {
+  const { first, later, prescription_id, order_item_id } = await chronic();
+  await unchanged(() => change(later, (trx) => dispense(trx, later, { prescription_id })), problems('沒有寫是哪一項'));
+  await change(later, (trx) => dispense(trx, later, { prescription_id, nth: 2, imported: true }));
+  const [seen, order] = [await row('visits.visit', first.id), await row('orders.order_item', order_item_id)];
+  await unchanged(() => save((trx) => deleteOrderItem(trx, seen, order)), others(later));
+});
+
+test('同一張處方箋的兩項：一項領過之後刪掉，另一項在別次就診照樣領得了；領了一項，不擋刪另一項', async () => {
+  const { first, later, prescription_id, order_item_id } = await chronic();
+  const [taken, spare] = await change(first, async (trx) => {
+    const taken = await item(trx, first, { prescription_id });
+    await dispense(trx, first, { prescription_id, order_item_id: taken });
+    return [taken, await item(trx, first, { prescription_id })];
+  });
+  const remove = async (id: string) => {
+    const [seen, order] = [await row('visits.visit', first.id), await row('orders.order_item', id)];
+    await save((trx) => deleteOrderItem(trx, seen, order));
+    expect(await read('orders.order_item', id)).toBeUndefined();
+  };
+  await remove(taken);
+  await change(later, (trx) => dispense(trx, later, { prescription_id, order_item_id, nth: 2 }));
+  await remove(spare);
+});
+
+test('發過藥的處方刪掉後，同一次存檔和之後都還改得了那次就診', async () => {
+  const visit = await addVisit();
+  const order_item_id = await change(visit, async (trx) => { const id = await item(trx, visit); await dispense(trx, visit, { order_item_id: id }); return id; });
+  const [seen, order] = [await row('visits.visit', visit.id), await row('orders.order_item', order_item_id)];
+  await save(async (trx) => {
+    const version = await deleteOrderItem(trx, seen, order);
+    await saveVisit(trx, { id: visit.id, version }, () => item(trx, visit));
+  });
+  await change(visit, (trx) => charge(trx, visit, 'copay'));
+});
+
+test('舊資料本來就超領的，次數改多還是不夠也存得了；掛錯的點數改連到另一個自費項目，照樣擋', async () => {
+  const { first, prescription_id, order_item_id } = await chronic(4);
+  await change(first, (trx) => dispense(trx, first, { order_item_id, nth: 4 }));
+  await save((trx) => edit(trx, 'orders.prescription', prescription_id, { times: 2 }));
+  await change(first, (trx) => edit(trx, 'orders.prescription', prescription_id, { times: 3 }));
+  const [one, two] = await change(first, async (trx) => [await item(trx, first, { funding: 'self' }), await item(trx, first, { funding: 'self' })]);
+  const wrong = await save((trx) => charge(trx, first, 'nhi_points', { order_item_id: one }));
+  await unchanged(() => change(first, (trx) => edit(trx, 'billing.charge', wrong, { order_item_id: two })), problems(`自費的處方 ${two}`));
+});
+
+test('刪就診、改狀態、更正、存檔中途完診，同時來也不會互相卡住：後到的等前一個，再看版本', async () => {
+  const flows = {
+    save: async (trx: DatabaseTransaction, visit: Visit, seen: Seen): Promise<unknown> => saveVisit(trx, seen.visit, async () => { await charge(trx, visit, 'copay'); await changeStatus(trx, seen.registration, 'in_progress'); }),
+    remove: (trx: DatabaseTransaction, _visit: Visit, seen: Seen): Promise<unknown> => deleteVisit(trx, seen.registration, seen.visit),
+    correct: (trx: DatabaseTransaction, _visit: Visit, seen: Seen): Promise<unknown> => correctRegistration(trx, seen.registration, { visit_date: asDay('2026-12-26') }),
+  };
+  type Seen = { visit: { id: string; version: number }; registration: { id: string; version: number } };
+  for (const [one, first] of Object.entries(flows)) {
+    for (const [two, second] of Object.entries(flows)) {
+      const visit = await addVisit();
+      const seen = { visit: await row('visits.visit', visit.id), registration: await row('registration.registration', visit.registration) };
+      // 前一個只占到第一把鎖就停下來，等後面那個也開始了才往下做：順序相反的話，這裡就會互相卡住。
+      const result = await race(async (trx) => { await sql`select from registration.registration where id = ${visit.registration} for update`.execute(trx); }, () => save((trx) => second(trx, visit, seen)), (trx) => first(trx, visit, seen));
+      expect(result, `${one} 先、${two} 後`).toMatchObject({ status: 'rejected', reason: expect.any(ChangedError) });
+      // 被資料庫取消的也是 ChangedError，但會帶著原因：那就是互相卡住了
+      expect((result as PromiseRejectedResult).reason.cause, `${one} 先、${two} 後`).toBeUndefined();
+    }
+  }
+});
+
 /** 每一種紀錄都有的一次就診。 */
 async function full() {
   const visit = await addVisit();
@@ -283,7 +350,7 @@ async function full() {
     await charge(trx, visit, 'copay');
     return { prescription_id, course_id, order_item_id, execution_id, taken, waiting };
   });
-  const payments = [await save((trx) => pay(trx, visit)), await save((trx) => pay(trx, visit, { kind: 'deposit', amount: '500' }))];
+  const payments = [await save((trx) => pay(trx, visit)), await save((trx) => pay(trx, visit, { kind: 'deposit', amount: '500' })), await save((trx) => pay(trx, visit, { kind: 'deposit', amount: '300', refunded_on: TODAY }))];
   return { visit, ...made, payments };
 }
 const remove = async ({ id, registration }: Visit) => {
@@ -308,7 +375,7 @@ test('刪就診：收付款與發過的藥還在，查得到病人、日期、�
   const left = { ...visit.key, visit_id: null, visit_ref: visit.id };
   expect(await tables.selectFrom('orders.dispensing').selectAll().where('visit_ref', '=', visit.id).execute()).toEqual([expect.objectContaining({ ...left, id: taken, order_item_id: null, prescription_id: null, drug_name: '虛構藥', quantity: '9' })]);
   for (const id of payments) expect(await row('billing.payment', id)).toMatchObject(left);
-  // 留下的收款等人處理，不拿去抵同一位病人別次的欠款。
+  // 留下的收款等人處理（已經退還的押金不用），不拿去抵同一位病人別次的欠款。
   expect((await pendingPayments(db)).filter(({ visit_ref }) => visit_ref === visit.id).map(({ id, amount }) => [id, amount])).toEqual([[payments[0], '50'], [payments[1], '500']]);
   expect((await visitBalances(db, [again.id])).get(again.id)).toEqual({ amount: '50', uncertain: false });
 });
@@ -339,7 +406,7 @@ test('療程或連續處方已經在別次就診做過、領過：那次就診�
   const { first, later, prescription_id, order_item_id } = await chronic();
   const course_id = await change(first, (trx) => course(trx, first));
   const uses: ((trx: DatabaseTransaction) => Promise<string>)[] = [
-    (trx) => dispense(trx, later, { order_item_id, prescription_id, nth: 2 }), (trx) => dispense(trx, later, { prescription_id, nth: 2 }), (trx) => execute(trx, later, order_item_id), (trx) => item(trx, later, { course_id }),
+    (trx) => dispense(trx, later, { order_item_id, prescription_id, nth: 2 }), (trx) => dispense(trx, later, { prescription_id, nth: 2, imported: true }), (trx) => execute(trx, later, order_item_id), (trx) => item(trx, later, { course_id }),
   ];
   const names: Name[] = ['orders.dispensing', 'orders.dispensing', 'orders.execution', 'orders.order_item'];
   for (const [index, use] of uses.entries()) {
@@ -381,7 +448,7 @@ test('更正病人：療程或連續處方在別次就診做過、領過的先�
   const course_id = await change(first, (trx) => course(trx, first));
   const patient_id = await addPatient();
   const uses: [Name, (trx: DatabaseTransaction) => Promise<string>][] = [
-    ['orders.dispensing', (trx) => dispense(trx, later, { order_item_id, nth: 2 })], ['orders.dispensing', (trx) => dispense(trx, later, { prescription_id, nth: 2 })],
+    ['orders.dispensing', (trx) => dispense(trx, later, { order_item_id, nth: 2 })], ['orders.dispensing', (trx) => dispense(trx, later, { prescription_id, nth: 2, imported: true })],
     ['orders.execution', (trx) => execute(trx, later, order_item_id)], ['orders.order_item', (trx) => item(trx, later, { course_id })],
   ];
   for (const [name, use] of uses) {

@@ -14,10 +14,10 @@ export interface LinkedTo {
 const linkedTo = ({ order_items, executions, dispensings }: LinkedTo) =>
   sql<SqlBool>`(order_item_id = any (${order_items}::bigint[]) or execution_id = any (${executions}::bigint[]) or dispensing_id = any (${dispensings}::bigint[]))`;
 
-/** 連到這些紀錄的健保點數；給自費的項目時，有任何一筆就是掛錯了。 */
+/** 連到這些自費紀錄的健保點數，一筆一句：都是掛錯了。 */
 export async function nhiPointsOn(trx: DatabaseTransaction, records: LinkedTo): Promise<string[]> {
-  const rows = await trx.withTables<BillingTables>().selectFrom('billing.charge').select('id').where('kind', '=', 'nhi_points').where(linkedTo(records)).orderBy('id').execute();
-  return rows.map(({ id }) => id);
+  const rows = await trx.withTables<BillingTables>().selectFrom('billing.charge').select(['id', 'order_item_id', 'execution_id', 'dispensing_id']).where('kind', '=', 'nhi_points').where(linkedTo(records)).orderBy('id').execute();
+  return rows.map(({ id, order_item_id, execution_id, dispensing_id }) => `費用 ${id} 是健保點數，卻連到自費的${order_item_id ? `處方 ${order_item_id}` : execution_id ? `執行 ${execution_id}` : `調劑 ${dispensing_id}`}`);
 }
 
 /** 刪掉連到這些紀錄的費用。 */
@@ -61,8 +61,8 @@ export async function visitBalances(db: Database | DatabaseTransaction, visitIds
   return new Map(rows.map(({ visit_id, ...balance }) => [visit_id, balance]));
 }
 
-/** 就診刪掉後留下的收款：等人決定要退還是怎麼處理，不算進任何一次就診的欠款。 */
+/** 就診刪掉後留下的收款：等人決定要退還是怎麼處理，不算進任何一次就診的欠款。已經退還的押金不用再處理，不列。 */
 export function pendingPayments(db: Database | DatabaseTransaction) {
   return db.withTables<BillingTables>().selectFrom('billing.payment')
-    .select(['id', 'version', 'visit_ref', 'patient_id', 'payer', 'visit_date', 'kind', 'amount', 'method', 'paid_on', 'refunded_on']).where('visit_id', 'is', null).orderBy('visit_date').orderBy('id').execute();
+    .select(['id', 'version', 'visit_ref', 'patient_id', 'payer', 'visit_date', 'kind', 'amount', 'method', 'paid_on', 'refunded_on']).where('visit_id', 'is', null).where('refunded_on', 'is', null).orderBy('visit_date').orderBy('id').execute();
 }

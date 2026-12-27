@@ -225,3 +225,21 @@ test('陣列裡的日期與數字也原樣拿', async () => {
   const { rows } = await sql`select array['2026-01-01'::core.day::date, null] as days, array[123456789012.12345678] as amounts`.execute(db);
   expect(rows).toEqual([{ days: ['2026-01-01', null], amounts: ['123456789012.12345678'] }]);
 });
+
+test('兩邊互相等對方：資料庫取消的那一邊回報剛才有人改過，另一邊照常存進去', async () => {
+  const [a, b] = [await add({ name: '甲' }), await add({ name: '乙' })];
+  let ready = 0;
+  let open = () => {};
+  const both = new Promise<void>((resolve) => { open = resolve; });
+  // 各自先改一筆，兩邊都改好了才去改對方那一筆
+  const swap = (connection: Kysely<Tables>, first: typeof a, second: typeof a) => saveAs(connection, SYSTEM, async (trx) => {
+    await updateRow(trx, 'accounts.staff', first, { role: 'nurse' });
+    if (++ready === 2) open();
+    await both;
+    await updateRow(trx, 'accounts.staff', second, { role: 'nurse' });
+  });
+  const results = await Promise.allSettled([swap(db, a, b), swap(other, b, a)]);
+  expect(results.map((one) => one.status).sort()).toEqual(['fulfilled', 'rejected']);
+  expect(results.find((one) => one.status === 'rejected')).toMatchObject({ reason: { name: 'ChangedError', cause: { code: '40P01' } } });
+  expect([(await read(a.id)).version, (await read(b.id)).version]).toEqual([2, 2]);
+});
