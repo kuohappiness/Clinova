@@ -200,6 +200,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@clinova/accounts':
+        specifier: workspace:*
+        version: link:../../modules/accounts
       '@clinova/billing':
         specifier: workspace:*
         version: link:../../modules/billing
@@ -209,6 +212,9 @@ importers:
       '@clinova/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@clinova/imports':
+        specifier: workspace:*
+        version: link:../../modules/imports
       '@clinova/orders':
         specifier: workspace:*
         version: link:../../modules/orders

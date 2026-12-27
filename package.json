@@ -12,6 +12,7 @@
     "e2e": "pnpm build && pnpm --filter @clinova/web e2e",
     "fake-data": "node packages/fake-data/src/cli.ts",
     "import-codes": "node apps/server/src/import-codes.ts",
+    "import-rows": "node apps/server/src/import-rows.ts",
     "start": "node apps/server/src/main.ts",
     "test": "vitest run",
     "test:tools": "node --test tests/*.test.mjs",

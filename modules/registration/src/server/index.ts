@@ -1,5 +1,5 @@
 import { type DatabaseTransaction, type Day, deleteRow, updateRow } from '@clinova/database';
-import type { Insertable } from 'kysely';
+import { type Insertable, sql, type UpdateObject } from 'kysely';
 import type { RegistrationTables } from './tables.ts';
 
 export type { RegistrationTables };
@@ -44,4 +44,25 @@ export async function correct(trx: DatabaseTransaction, registration: { id: stri
 /** 刪掉掛號；就診要先刪，資料庫會擋。 */
 export function deleteRegistration(trx: DatabaseTransaction, registration: { id: string; version: number }): Promise<void> {
   return deleteRow(trx.withTables<RegistrationTables>(), 'registration.registration', registration);
+}
+
+/** 轉入可以寫的表，和從就診抄過來的欄位（docs/tasks/import-rows.md）。 */
+export const IMPORT_TABLES = { 'registration.registration': [] } as const;
+export const REGISTRATION = 'registration.registration';
+
+/** 轉入時改狀態以外的內容與狀態：不記完診時間，因為來源可能沒有記幾點完診，不能補成現在。 */
+export async function importRegistration(trx: DatabaseTransaction, registration: { id: string; version: number }, changes: Omit<UpdateObject<RegistrationTables, 'registration.registration'>, 'patient_id' | 'payer' | 'visit_date'>): Promise<number> {
+  return updateRow(trx.withTables<RegistrationTables>(), 'registration.registration', registration, changes);
+}
+
+/** 這幾份病歷同一天、同樣是健保或純自費的掛號。合併過的要把同一個人的每一份都給進來。 */
+export async function registrationsOn(trx: DatabaseTransaction, { patient_ids, payer, visit_date }: { patient_ids: string[]; payer: 'nhi' | 'self'; visit_date: Day }): Promise<string[]> {
+  return (await trx.withTables<RegistrationTables>().selectFrom('registration.registration').select('id').where('patient_id', 'in', patient_ids).where('visit_date', '=', visit_date).where('payer', '=', payer).execute()).map(({ id }) => id);
+}
+
+/** 每份病歷最近一次看診的日期；沒來過的就沒有。 */
+export async function lastVisitDates(trx: DatabaseTransaction, patientIds: string[]): Promise<Map<string, string>> {
+  if (!patientIds.length) return new Map();
+  const rows = await trx.withTables<RegistrationTables>().selectFrom('registration.registration').where('patient_id', 'in', patientIds).groupBy('patient_id').select(['patient_id', sql<string>`max(visit_date)::date`.as('last')]).execute();
+  return new Map(rows.map(({ patient_id, last }) => [patient_id, last]));
 }

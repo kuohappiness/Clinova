@@ -20,6 +20,20 @@ export function saveAs<Tables, Result>(db: Kysely<Tables>, { account, host }: Ac
   return saved.catch((error: unknown) => { throw (error as { code?: unknown } | null)?.code === DEADLOCK ? new ChangedError({ cause: error }) : error; });
 }
 
+/** 交易裡的一段：失敗只退回這一段，前面存的還在；錯誤照樣丟出去。 */
+export async function savePart<Tables, Result>(trx: Transaction<Tables>, work: () => Promise<Result>): Promise<Result> {
+  await sql`savepoint part`.execute(trx);
+  try {
+    const result = await work();
+    await sql`release savepoint part`.execute(trx);
+    return result;
+  } catch (error) {
+    await sql`rollback to savepoint part`.execute(trx);
+    await sql`release savepoint part`.execute(trx);
+    throw error;
+  }
+}
+
 /** 讀了之後有人先改過或刪掉。帶著 409，主程式會把說明送到畫面。 */
 export class ChangedError extends Error {
   override name = 'ChangedError';
