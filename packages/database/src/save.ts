@@ -1,0 +1,46 @@
+import { type Kysely, sql, type Transaction, type Updateable } from 'kysely';
+
+/** 系統自己用的帳號（升級、轉入資料時），不能登入；由 accounts 的第一個升級檔建立。 */
+export const SYSTEM_ACCOUNT_ID = '1';
+
+/** 誰、在哪台電腦上存檔。 */
+export interface Actor {
+  account: string;
+  host: string;
+}
+
+/** 在一次交易裡存檔：全部成功或全部退回。資料庫照 actor 填建立與修改的帳號、電腦；不經過這裡就存檔會被擋。 */
+export function saveAs<Tables, Result>(db: Kysely<Tables>, { account, host }: Actor, work: (trx: Transaction<Tables>) => Promise<Result>): Promise<Result> {
+  return db.transaction().execute(async (trx) => {
+    // 第三個參數 true：只在這次交易有效，連線還回去給別人用時不會留著。
+    await sql`select set_config('clinova.account', ${account}, true), set_config('clinova.host', ${host}, true)`.execute(trx);
+    return work(trx);
+  });
+}
+
+/** 讀了之後有人先改過或刪掉。帶著 409，主程式會把說明送到畫面。 */
+export class ChangedError extends Error {
+  override name = 'ChangedError';
+  statusCode = 409;
+  constructor() {
+    super('剛才有人改過，請重新讀取後再存');
+  }
+}
+
+/** core.touch() 發現版本不對時的代碼。 */
+const CHANGED = 'V0001';
+
+/** 改一筆：帶著讀到的版本，不一樣就丟 ChangedError；回傳新的版本。 */
+export async function updateRow<Tables, Table extends keyof Tables & string>(
+  trx: Transaction<Tables>, table: Table, row: { id: string; version: number }, changes: Updateable<Tables[Table]>,
+): Promise<number> {
+  // 每張表都有 id 與 version，但從泛型的 Tables 看不出來：借一張假想的表 any_table 的型別，實際跑的是 table。
+  const rows = trx as unknown as Kysely<{ any_table: { id: string; version: number } }>;
+  try {
+    const saved = await rows.updateTable(table as 'any_table').set({ ...changes, version: row.version }).where('id', '=', row.id).returning('version').executeTakeFirst();
+    if (saved) return saved.version;
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== CHANGED) throw error;
+  }
+  throw new ChangedError();
+}

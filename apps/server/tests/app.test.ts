@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { setTimeout } from 'node:timers/promises';
+import { type Database, openDatabase } from '@clinova/database';
 import { startTestDatabase, type TestDatabase } from '@clinova/testing';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { type Database, openDatabase } from '../src/database.ts';
 
 const webRoot = mkdtempSync(join(tmpdir(), 'clinova-web-'));
 writeFileSync(join(webRoot, 'index.html'), '<title>測試的畫面</title>');

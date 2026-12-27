@@ -5,8 +5,10 @@
 //   3. 方向：apps 可以用全部；modules 可以用 packages 與別的 modules；packages 只能用 packages。
 //   4. 別的套件只能從它的正門（@clinova/<名稱>）用；只有 apps 可以從 @clinova/<名稱>/server、/web 接上模組。入口寫在 exports，模組只准開這三個。
 //   5. 自己的套件之間不能互相繞一圈。
+//   6. 資料表：每個模組只能用自己的 schema（和資料夾同名，- 換成 _）。程式與 .sql 裡出現別的模組的「schema.」就擋，apps/ 與 packages/ 也一樣；
+//      唯一的例外是 .sql 的外鍵（references 別的模組的表），方向由 apps/server/tests/schema.test.ts 照真的資料庫檢查。測試不管。
 // import() 的對象要直接寫成字串，檢查才看得到；require、createRequire 與 import.meta.glob 不准用。
-// 看不到的：import.meta.resolve、自己拼出來的路徑、CSS 的 @import。平常用不到，審查時留意。
+// 看不到的：import.meta.resolve、自己拼出來的路徑與資料表名稱、CSS 的 @import。平常用不到，審查時留意。
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -16,28 +18,36 @@ import { parseSync } from 'oxc-parser';
 const SCOPE = '@clinova/';
 const LAYERS = { apps: ['apps', 'modules', 'packages'], modules: ['modules', 'packages'], packages: ['packages'] };
 const CODE = /\.[cm]?[jt]sx?$/;
+const SQL = /\.sql$/i;
 const MODULE_ENTRIES = ['.', './server', './web'];
 const SKIP = new Set(['node_modules', 'dist', 'test-results', 'playwright-report']);
 
 const listDirs = (path) => (existsSync(path) ? readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : []);
 
-function codeFiles(dir) {
+function filesIn(dir, wanted) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if (SKIP.has(entry.name)) return [];
     const path = join(dir, entry.name);
-    return entry.isDirectory() ? codeFiles(path) : CODE.test(entry.name) ? [path] : [];
+    return entry.isDirectory() ? filesIn(path, wanted) : wanted.test(entry.name) ? [path] : [];
   });
 }
+
+function parse(path, text) {
+  const result = parseSync(path, text);
+  if (result.errors.length) throw new Error(`讀不懂：${result.errors[0].message}`);
+  return result;
+}
+
+const lineAt = (text, offset) => text.slice(0, offset).split('\n').length;
 
 /**
  * 一個檔引用的對象：[{ target, line }]；target 是 null 表示看不出來。走整棵語法樹，所以型別裡的 import('…')、export {} from 也算；
  * 另外算進去的：Worker 常用的 new URL('….ts', import.meta.url)、檔案開頭的 /// <reference>。
  */
 export function importsOf(path, text) {
-  const { program, comments, errors } = parseSync(path, text);
-  if (errors.length) throw new Error(`讀不懂：${errors[0].message}`);
+  const { program, comments } = parse(path, text);
   const found = [];
-  const add = (target, offset) => found.push({ target, line: text.slice(0, offset).split('\n').length });
+  const add = (target, offset) => found.push({ target, line: lineAt(text, offset) });
   const literal = (node) => (node?.type === 'Literal' && typeof node.value === 'string' ? node.value : null);
   const isMeta = (node, name) => node?.type === 'MemberExpression' && node.object.type === 'MetaProperty' && node.property.name === name;
   const visit = (node) => {
@@ -59,6 +69,53 @@ export function importsOf(path, text) {
     const reference = /^\/\s*<reference\s+(path|types)\s*=\s*["']([^"']+)["']/.exec(comment.value);
     if (reference) add(reference[1] === 'path' && !reference[2].startsWith('.') ? `./${reference[2]}` : reference[2], comment.start);
   }
+  return found;
+}
+
+const schemaOf = (folder) => folder.replaceAll('-', '_');
+const FILE_NAME = '(?:[cm]?[jt]sx?|json|sql|css|html|md)\\b';
+/** Kysely 分開給 schema 與表名的寫法。 */
+const SCHEMA_CALLS = new Set(['withSchema', 'id', 'table', 'ref', 'createSchema']);
+
+/** 程式的字串裡用到哪些別人的 schema：[{ schema, line }]。schemas 是別的模組的。後面接副檔名的是檔名，不算。 */
+export function schemasInCode(path, text, schemas) {
+  const found = [];
+  if (!schemas.length) return found;
+  const mention = new RegExp(`(?<![\\w.])(${schemas.join('|')})"?\\s*\\.(?!\\s*${FILE_NAME})\\s*(?:["\\w*]|$)`, 'gi');
+  const look = (value, node) => { for (const [, schema] of value.matchAll(mention)) found.push({ schema: schema.toLowerCase(), line: lineAt(text, node.start) }); };
+  const visit = (node) => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== 'object') return undefined;
+    if (node.type === 'Literal' && typeof node.value === 'string') look(node.value, node);
+    if (node.type === 'TemplateElement') look(node.value.cooked ?? node.value.raw, node);
+    if (node.type === 'CallExpression' && SCHEMA_CALLS.has(node.callee.property?.name)) {
+      for (const { type, value, start } of node.arguments) if (type === 'Literal' && schemas.includes(value)) found.push({ schema: value, line: lineAt(text, start) });
+    }
+    return Object.values(node).forEach(visit);
+  };
+  visit(parse(path, text).program);
+  return found;
+}
+
+/** 一個 .sql 檔的問題：[{ problem, line }]。own 是自己的 schema（packages/ 沒有），schemas 是別的模組的。 */
+export function sqlProblems(text, { own, schemas }) {
+  // 註解換成一樣長的空白，行號才不會跑掉；字串留著，動態組出來的 SQL 也要看。
+  const sql = text.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, (part) => (part.startsWith("'") ? part : part.replace(/[^\n]/g, ' ')));
+  const found = [];
+  const add = (problem, { index }) => found.push({ problem, line: lineAt(sql, index) });
+  if (schemas.length) {
+    for (const match of sql.matchAll(new RegExp(`(\\breferences\\s+)?(?<![\\w.])"?(${schemas.join('|')})"?\\s*\\.`, 'gi'))) {
+      if (!match[1]) add(`用到別的模組的資料表：${match[2].toLowerCase()}。只有外鍵可以連過去`, match);
+    }
+  }
+  if (own) {
+    const created = /\bcreate\s+(?:or\s+replace\s+)?(?:(?:unlogged|materialized|recursive)\s+)*(table|view|function|procedure|aggregate|type|domain|sequence|schema)\s+(?:if\s+not\s+exists\s+)?("?\w+"?)(\s*\.)?/gi;
+    for (const match of sql.matchAll(created)) {
+      const isSchema = match[1].toLowerCase() === 'schema';
+      if (match[2].replaceAll('"', '').toLowerCase() !== own || (!isSchema && !match[3])) add(`${match[1].toLowerCase()} 要建在自己的 schema：${own}`, match);
+    }
+  }
+  for (const match of sql.matchAll(/\bsearch_path\b/gi)) add('不改 search_path：表名前面直接寫 schema', match);
   return found;
 }
 
@@ -86,7 +143,10 @@ export function checkBoundaries(root) {
     }
   }
 
+  const modules = [...packages.values()].filter(({ layer }) => layer === 'modules').map(({ folder }) => schemaOf(folder));
   for (const self of packages.values()) {
+    const own = self.layer === 'modules' ? schemaOf(self.folder) : undefined;
+    const schemas = modules.filter((schema) => schema !== own);
     for (const [name, version] of Object.entries({ ...self.dependencies, ...self.devDependencies })) {
       // 換成別的名稱、連到資料夾的寫法會繞過下面照名稱的檢查。
       if (name.startsWith(SCOPE) ? version !== 'workspace:*' : !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) problems.push(`${self.where}  ${name} 的版本寫成 ${name.startsWith(SCOPE) ? 'workspace:*' : '確切的版本號'}，不用範圍、別名或路徑`);
@@ -95,7 +155,7 @@ export function checkBoundaries(root) {
       const target = packages.get(name);
       if (target && !LAYERS[self.layer].includes(target.layer)) problems.push(`${self.where}  ${self.layer} 不能用 ${target.layer}：${name}`);
     }
-    for (const path of codeFiles(self.dir)) {
+    for (const path of filesIn(self.dir, CODE)) {
       const file = relative(root, path).split(sep).join('/');
       let imports;
       try {
@@ -108,6 +168,12 @@ export function checkBoundaries(root) {
         const problem = importProblem(target, { self, path, packages });
         if (problem) problems.push(`${file}:${line}  ${problem}`);
       }
+      if (!isSource(insideOf(self, path))) continue;
+      for (const { schema, line } of schemasInCode(path, readFileSync(path, 'utf8'), schemas)) problems.push(`${file}:${line}  用到別的模組的資料表：${schema}。要它的資料就用它的正門`);
+    }
+    for (const path of filesIn(self.dir, SQL)) {
+      if (!isSource(insideOf(self, path))) continue;
+      for (const { problem, line } of sqlProblems(readFileSync(path, 'utf8'), { own, schemas })) problems.push(`${relative(root, path).split(sep).join('/')}:${line}  ${problem}`);
     }
   }
   return [...problems, ...cycles(packages)];

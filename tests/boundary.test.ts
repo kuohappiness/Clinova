@@ -25,7 +25,13 @@ function check(changes: Record<string, string> = {}): string[] {
     'modules/visits/src/index.ts': "import type { Patient } from '@clinova/patients';\n",
     'modules/patients/package.json': pkg('patients'),
     'modules/patients/src/index.ts': 'export interface Patient {}\n',
+    'modules/patients/migrations/0001-patients.sql': "create schema patients;\n-- visits.visit 之後才有\ncreate table patients.patient (id bigint, name core.line);\ncreate index on patients.patient (name);\nselect core.add_common_columns('patients.patient');\n",
+    'modules/patients/src/server/index.ts': "import { x } from './visits.ts';\nexport const list = () => db.selectFrom('patients.patient as p').select('p.id');\n",
+    'modules/patients/src/server/visits.ts': 'export const x = visits.length;\n',
+    'modules/visits/migrations/0002-visits.sql': 'create schema visits;\ncreate table visits.visit (patient_id bigint references patients.patient, /* patients.x */ note text);\n',
+    'modules/visits/tests/visits.test.ts': "db.insertInto('patients.patient');\n",
     'packages/shared/package.json': pkg('shared'),
+    'packages/shared/migrations/0003-core.sql': "create function core.f() returns void language plpgsql as $$ begin execute 'alter table x add y bigint references patients.patient'; end $$;\n",
     'packages/shared/src/index.ts': 'export const b = 1;\n',
     'packages/testing/package.json': pkg('testing'),
     ...changes,
@@ -40,7 +46,17 @@ function check(changes: Record<string, string> = {}): string[] {
 test('照規則寫的沒有問題', () => expect(check()).toEqual([]));
 
 const visits = (line: string) => ({ 'modules/visits/src/index.ts': `\n${line}\n` });
+const query = (code: string) => ({ 'modules/visits/src/server/index.ts': `\n${code}\n` });
+const queryAt = 'modules/visits/src/server/index.ts:2  用到別的模組的資料表：patients';
+const migration = (sql: string) => ({ 'modules/visits/migrations/0004-more.sql': `-- 註解\n${sql}\n` });
+const sqlAt = 'modules/visits/migrations/0004-more.sql:2  ';
 const at = 'modules/visits/src/index.ts:2  ';
+test('資料夾名稱有 - 的模組：schema 換成 _', () => {
+  const folder = { 'modules/drug-stock/package.json': pkg('drug-stock'), 'modules/drug-stock/migrations/0005-stock.sql': 'create schema drug_stock;\ncreate table drug_stock.item (id int);\n' };
+  expect(check(folder)).toEqual([]);
+  rmSync(root, { recursive: true });
+  expect(check({ ...folder, ...visits("db.selectFrom('drug_stock.item');") })).toEqual([`${at}用到別的模組的資料表：drug_stock。要它的資料就用它的正門`]);
+});
 test('叫 require 的欄位不是引用', () => expect(check(visits('export const field = { require: true };'))).toEqual([]));
 
 test.each([
@@ -81,6 +97,28 @@ test.each([
   ['自己的套件不寫 workspace:*', { 'modules/visits/package.json': pkg('visits', { '@clinova/patients': '1.0.0' }) }, 'modules/visits/package.json  @clinova/patients 的版本寫成 workspace:*，不用範圍、別名或路徑'],
   ['用不存在的套件', { ...visits("import '@clinova/ghost';"), 'modules/visits/package.json': pkg('visits', workspace('ghost')) }, `${at}沒有這個套件：@clinova/ghost`],
   ['繞成一圈', { 'modules/patients/package.json': pkg('patients', workspace('visits')) }, '套件繞成一圈：@clinova/visits → @clinova/patients → @clinova/visits'],
+  ['查別的模組的表', query("db.selectFrom('patients.patient')"), queryAt],
+  ['查的時候取別名', query("db.innerJoin('patients.patient as p', 'p.id', 'v.patient_id')"), queryAt],
+  ['手寫的 SQL', query('sql`select * from patients.patient`'), queryAt],
+  ['手寫的 SQL 加引號、大寫、空白', query('sql`select * from "Patients" . "patient"`'), queryAt],
+  ['表名用變數接', query('sql.raw(`select * from patients.${table}`)'), queryAt],
+  ['字串接起來', query("sql.raw('select * from patients.' + table)"), queryAt],
+  ['schema 分開給', query("db.withSchema('patients').selectFrom('patient')"), queryAt],
+  ['名稱分開給', query("sql.id('patients', 'patient')"), queryAt],
+  ['型別寫別的模組的表', query("interface Tables { 'patients.patient': { id: string } }"), queryAt],
+  ['主程式直接查模組的表', { 'apps/server/src/a.ts': "db.selectFrom('visits.visit');\n" }, 'apps/server/src/a.ts:1  用到別的模組的資料表：visits'],
+  ['共用的套件查模組的表', { 'packages/shared/src/index.ts': "db.selectFrom('visits.visit');\n" }, 'packages/shared/src/index.ts:1  用到別的模組的資料表：visits'],
+  ['升級檔改別的模組的表', migration('alter table patients.patient add x int;'), `${sqlAt}用到別的模組的資料表：patients。只有外鍵可以連過去`],
+  ['升級檔加引號', migration('update "patients"."patient" set x = 1;'), `${sqlAt}用到別的模組的資料表：patients`],
+  ['升級檔的函式讀別的模組', migration("create function visits.f() returns int language sql as $$ select id from patients.patient $$;"), `${sqlAt}用到別的模組的資料表：patients`],
+  ['升級檔組出來的 SQL', migration("do $$ begin execute 'drop table patients.patient'; end $$;"), `${sqlAt}用到別的模組的資料表：patients`],
+  ['外鍵後面又用到', migration('alter table visits.visit add foreign key (a) references patients.patient; delete from patients.patient;'), `${sqlAt}用到別的模組的資料表：patients`],
+  ['表建在別的模組', migration('create table patients.extra (id int);'), `${sqlAt}table 要建在自己的 schema：visits`],
+  ['表沒寫 schema', migration('create table if not exists extra (id int);'), `${sqlAt}table 要建在自己的 schema：visits`],
+  ['表沒寫 schema，名稱剛好和模組一樣', migration('create table visits (id int);'), `${sqlAt}table 要建在自己的 schema：visits`],
+  ['函式建在共用的地方', migration('create or replace function core.touch() returns int language sql as $$ select 1 $$;'), `${sqlAt}function 要建在自己的 schema：visits`],
+  ['建別的 schema', migration('create schema extra;'), `${sqlAt}schema 要建在自己的 schema：visits`],
+  ['改 search_path', migration('set search_path = patients;'), `${sqlAt}不改 search_path`],
 ])('擋下：%s', (_name, changes, expected) => {
   const problems = check(changes);
   expect(problems.some((problem) => problem.startsWith(expected)), problems.join('\n')).toBe(true);

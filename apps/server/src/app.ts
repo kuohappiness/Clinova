@@ -1,7 +1,7 @@
+import { type Database, pingDatabase } from '@clinova/database';
 import fastifyStatic from '@fastify/static';
 import { Health } from '@clinova/shared';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
-import { type Database, pingDatabase } from './database.ts';
 import { loggingOptions, type LogTarget } from './logging.ts';
 
 export interface AppOptions {
