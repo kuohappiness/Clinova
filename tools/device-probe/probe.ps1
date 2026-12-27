@@ -375,6 +375,8 @@ namespace ClinovaProbe {
 # 答案全是「好」才算通過；其餘寫出差在哪。
 function Get-PrintVerdict($Answers) {
   if (-not $Answers.Printed) {
+    # 晚印多半是缺紙、沒開或前面有工作卡住，不能當成這種列印方式不行。
+    if ($Answers.Late -and -not $Answers.Dialog) { return '沒有結果：60 秒內沒有印，後來才印出來。請排除缺紙或沒開之後，再執行一次程式重測這一項' }
     $reason = '沒有從選的那一台印出來'
     if ($Answers.Dialog) { $reason += '、有跳出視窗' }
     if ($Answers.Elsewhere) { $reason += '、從別台印表機印出來' }
@@ -406,7 +408,7 @@ function Read-PrintAnswers($Watch, [int]$Pages) {
   if (-not $answers.Printed) {
     $answers.Dialog = Read-YesNo '有跳出選印表機或其他的視窗嗎？'
     $answers.Elsewhere = Read-YesNo '是不是從別台印表機印出來了？'
-    [void](Read-Choice '請看一下印表機有沒有紙、有沒有開；剛才那幾張如果晚一點才印出來，等它印完。好了就按 Enter' @(''))
+    $answers.Late = Read-YesNo '看一下印表機有沒有紙、有沒有開，再等一下。後來有從選的那一台印出來嗎？'
     return $answers
   }
   Write-Host '等它全部印完，再回答下面幾題。'

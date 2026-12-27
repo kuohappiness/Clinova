@@ -78,8 +78,9 @@ if ($Step -eq 'unit') {
   $good = @{ Printed = $true; Seconds = 2; Dialog = $false; RightPrinter = $true; Complete = $true; Clear = $true; Aligned = $true; FastEnough = $true; Eudc = '方框' }
   $tail = '（按下到開始印約 2.0 秒；造字：方框）'
   Assert-Equal (Get-PrintVerdict $good) "通過$tail"
-  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Dialog = $false; Elsewhere = $false }) '不通過：沒有從選的那一台印出來'
-  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Dialog = $true; Elsewhere = $true }) '不通過：沒有從選的那一台印出來、有跳出視窗、從別台印表機印出來'
+  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Dialog = $false; Elsewhere = $false; Late = $false }) '不通過：沒有從選的那一台印出來'
+  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Dialog = $true; Elsewhere = $true; Late = $true }) '不通過：沒有從選的那一台印出來、有跳出視窗、從別台印表機印出來'
+  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Dialog = $false; Elsewhere = $false; Late = $true }).Substring(0, 5) '沒有結果：'
   foreach ($case in @(@('Dialog', '有跳出視窗'), @('RightPrinter', '從別台印表機印出來'), @('Complete', '張數或內容不完整'), @('Clear', '字看不清楚'), @('Aligned', '表格沒對齊'), @('FastEnough', '太慢'))) {
     $bad = $good.Clone()
     $bad[$case[0]] = -not $bad[$case[0]]
@@ -236,6 +237,10 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
   const result = readFileSync(join(work, 'result.txt'), 'utf8');
   t.diagnostic(`${ran.output}\n${readdirSync(work).join(' ')}`);
 
+  // 每一段都有測完：出錯會被接住、只寫在結果裡，所以要在這裡擋。
+  assert.doesNotMatch(result, /出現錯誤|查不到/);
+  assert.match(result, /== 印表機 ==[^=]*Clinova 測試 PDF｜驅動程式 Microsoft Print To PDF/);
+
   // 列印：從選的那一台印出來（不是預設的那一台），各是一份 3 頁的 PDF。
   for (const label of ['直接送印表機', 'Chrome 列印', 'Edge 列印']) assert.match(result, new RegExp(`${label}：通過（按下到開始印約 [\\d.]+ 秒；造字：方框）\\r?\\n`), label);
   assert.match(result, /點陣式快速列印：跳過/);
@@ -288,6 +293,7 @@ test('沒有元件時回報「沒有」，不開瀏覽器；雙擊用的 start.c
   t.diagnostic(result);
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   assert.match(result, /Windows：.*版本 \d/);
+  assert.doesNotMatch(result, /出現錯誤|查不到/);
   assert.match(result, /控制軟體 6\.0（5066）：沒有/);
   assert.match(result, /Chrome：沒有元件可以連/);
   assert.match(result, /== 測完了 ==/);
