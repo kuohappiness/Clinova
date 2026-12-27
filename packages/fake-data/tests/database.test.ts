@@ -1,4 +1,4 @@
-// 整批虛構資料真的寫進資料庫一次：規格、虛構資料與資料庫的規則三邊對得上。還沒有表的（後面的段）略過。
+// 整批虛構資料真的寫進資料庫一次：規格、虛構資料與資料庫的規則三邊對得上。
 import { fileURLToPath } from 'node:url';
 import { migrate, readMigrations, SYSTEM_ACCOUNT_ID } from '@clinova/database';
 import { startTestDatabase, type TestDatabase } from '@clinova/testing';
@@ -22,15 +22,11 @@ afterAll(async () => {
 
 test('每一列都存得進去，存進去的和產生的一樣', async () => {
   const { tables } = generate({ patients: 300 });
-  const existing = new Set((await client.query("select table_schema || '.' || table_name as name from information_schema.tables")).rows.map(({ name }) => name));
-  const wanted = TABLE_NAMES.filter((table) => existing.has(table));
-  expect(wanted).toEqual(expect.arrayContaining(['patients.patient', 'registration.registration', 'visits.diagnosis', 'imports.link']));
-
   // 系統用的帳號與病人狀態，升級檔已經建好了：略過不寫，下面照樣比對內容。帳號的登入名稱先改成虛構資料用的。
   await client.query('begin');
   await client.query("select set_config('clinova.account', $1, true), set_config('clinova.host', '測試電腦', true)", [SYSTEM_ACCOUNT_ID]);
   await client.query('update accounts.account set login_name = $1', [tables['accounts.account'][0]!.login_name]);
-  for (const table of wanted) {
+  for (const table of TABLE_NAMES) {
     const isStatus = table === 'registration.status';
     const columns = [...(isStatus ? [] : ['id', 'imported', 'review']), ...COLUMNS[table]].join(', ');
     const rows = JSON.stringify(tables[table]);
@@ -42,4 +38,8 @@ test('每一列都存得進去，存進去的和產生的一樣', async () => {
     expect(changed, table).toEqual([]);
   }
   await client.query('commit');
+
+  // 寫的是全部的表：之後加了表，虛構資料也要跟著有。
+  const { rows: existing } = await client.query("select table_schema || '.' || table_name as name from information_schema.tables where table_schema not in ('core', 'information_schema') and table_schema not like 'pg\\_%'");
+  expect(existing.map(({ name }) => name).sort()).toEqual([...TABLE_NAMES].sort());
 });

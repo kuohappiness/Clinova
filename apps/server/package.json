@@ -6,7 +6,10 @@
   "type": "module",
   "exports": "./src/server.ts",
   "dependencies": {
+    "@clinova/billing": "workspace:*",
     "@clinova/database": "workspace:*",
+    "@clinova/orders": "workspace:*",
+    "@clinova/patients": "workspace:*",
     "@clinova/registration": "workspace:*",
     "@clinova/shared": "workspace:*",
     "@clinova/visits": "workspace:*",
@@ -15,7 +18,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@clinova/patients": "workspace:*",
     "@clinova/testing": "workspace:*",
     "@types/pg": "8.23.1",
     "kysely": "0.29.10",

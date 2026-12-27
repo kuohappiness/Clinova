@@ -1,8 +1,17 @@
 // 掛號與就診要一起存的流程（docs/plans/data-model.md〈全部的表都照這樣做〉第 5 點）：依序叫各個模組，全部成功或全部退回。
 // 都在 saveAs 給的交易裡跑：同一次要一起存的（轉入的對照、醫師寫的病歷）放在同一個 saveAs。
+import { deleteChargesOn, leaveVisit, nhiPointsOn } from '@clinova/billing/server';
 import type { DatabaseTransaction } from '@clinova/database';
-import { addRegistration, DONE, type NewRegistration, setStatus } from '@clinova/registration/server';
-import { addEmptyVisit, setCompleted } from '@clinova/visits/server';
+import { checkLinks, deleteItem, deleteVisitOrders, type OtherVisit, otherVisits, recordsOf } from '@clinova/orders/server';
+import { samePersonIds } from '@clinova/patients/server';
+import { addRegistration, correct, type Correction, deleteRegistration, DONE, type NewRegistration, setStatus } from '@clinova/registration/server';
+import { addEmptyVisit, type ClaimedVisit, claimVisit, deleteVisitRow, setCompleted, visitIdOf } from '@clinova/visits/server';
+
+/** 讀到的那一筆：編號與版本。 */
+interface Read {
+  id: string;
+  version: number;
+}
 
 /** 掛號，同時建立空的就診；回傳掛號的編號。轉入的也走這裡，之後讀到來源的就診再更新那一筆。 */
 export async function register(trx: DatabaseTransaction, registration: NewRegistration): Promise<string> {
@@ -19,4 +28,77 @@ export async function changeStatus(trx: DatabaseTransaction, registration: { id:
   // 本來就是完診的再存一次，不動時間：轉入的舊就診可能不知道幾點完診，不能補成今天。
   if ((previous === DONE) !== (status === DONE)) await setCompleted(trx, registration.id, status === DONE);
   return version;
+}
+
+/** 就診底下的內容彼此對不起來，整次存檔都不算。 */
+export class VisitProblemsError extends Error {
+  override name = 'VisitProblemsError';
+  statusCode = 422;
+  readonly problems: string[];
+  constructor(problems: string[]) {
+    super(`沒有存檔：${problems.join('；')}`);
+    this.problems = problems;
+  }
+}
+
+/** 療程或處方已經在別次就診做過、領過，要先處理那幾次。 */
+export class OtherVisitsError extends Error {
+  override name = 'OtherVisitsError';
+  statusCode = 409;
+  readonly visits: OtherVisit[];
+  constructor(visits: OtherVisit[]) {
+    super(`療程或處方連到別次就診，要先處理這幾次：${visits.map(({ visit_date, is_deleted }) => visit_date + (is_deleted ? '（就診已刪除，發過藥）' : '')).join('、')}`);
+    this.visits = visits;
+  }
+}
+
+/** 改就診底下的任何東西（病歷、診斷、處方、處方箋、療程、執行、調劑、費用）都包在這裡，同一次存檔的放在同一個 work。
+ *  先占住那一筆就診：有人先存過就丟 ChangedError，整個退回；存完再檢查資料庫擋不到的規矩。
+ *  收付款不經過這裡，只看自己的版本：櫃台收錢才不會讓醫師存不了檔。
+ *  work 裡要再改就診那一筆時，用給的 version。 */
+export async function saveVisit<Result>(trx: DatabaseTransaction, visit: Read, work: (visit: ClaimedVisit) => Promise<Result>): Promise<Result> {
+  const claimed = await claimVisit(trx, visit);
+  // 舊資料或拆開合併之後，本來就可能有對不起來的：只擋這次存檔新弄出來的，不然那次就診再也改不了。
+  const before = new Set(await visitProblems(trx, claimed));
+  const result = await work(claimed);
+  const problems = (await visitProblems(trx, claimed)).filter((problem) => !before.has(problem));
+  if (problems.length) throw new VisitProblemsError(problems);
+  return result;
+}
+
+async function visitProblems(trx: DatabaseTransaction, visit: ClaimedVisit): Promise<string[]> {
+  const { problems, selfPaid } = await checkLinks(trx, visit.id, await samePersonIds(trx, visit.patient_id));
+  return [...problems, ...(await nhiPointsOn(trx, selfPaid)).map((id) => `費用 ${id} 是健保點數，卻連到自費的項目`)];
+}
+
+/** 更正掛錯的病人、日期、健保或純自費：改掛號那一筆，底下的由資料庫一路跟著改；回傳掛號的新版本。 */
+export async function correctRegistration(trx: DatabaseTransaction, registration: Read, changes: Correction): Promise<number> {
+  const { version, isOtherPatient } = await correct(trx, registration, changes);
+  // 改完才看：別次就診正在存的，要等它存完才看得到。
+  if (isOtherPatient) await stopIfLinked(trx, { visitId: await visitIdOf(trx, registration.id) }, 'both');
+  return version;
+}
+
+/** 刪一項處方，連到它、它的執行、它的調劑的費用一起刪；發過的藥留著調劑紀錄。 */
+export async function deleteOrderItem(trx: DatabaseTransaction, visit: Read, item: Read): Promise<void> {
+  const { id: visitId } = await claimVisit(trx, visit);
+  await stopIfLinked(trx, { visitId, orderItemId: item.id });
+  await deleteChargesOn(trx, await recordsOf(trx, item.id));
+  await deleteItem(trx, visitId, item);
+}
+
+/** 刪掉一次掛號、它的就診和底下的全部；收過的錢與發過的藥留著，查得到是誰的。 */
+export async function deleteVisit(trx: DatabaseTransaction, registration: Read, visit: Read): Promise<void> {
+  const claimed = await claimVisit(trx, visit);
+  await stopIfLinked(trx, { visitId: claimed.id });
+  // 照模組的先後，從後面的刪起。
+  await leaveVisit(trx, claimed.id);
+  await deleteVisitOrders(trx, claimed.id);
+  await deleteVisitRow(trx, claimed);
+  await deleteRegistration(trx, registration);
+}
+
+async function stopIfLinked(trx: DatabaseTransaction, ...what: [part: Parameters<typeof otherVisits>[1], direction?: 'both']): Promise<void> {
+  const visits = await otherVisits(trx, ...what);
+  if (visits.length) throw new OtherVisitsError(visits);
 }

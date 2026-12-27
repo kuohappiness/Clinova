@@ -1,4 +1,4 @@
-import { type DatabaseTransaction, updateRow } from '@clinova/database';
+import { type DatabaseTransaction, type Day, deleteRow, updateRow } from '@clinova/database';
 import { type Insertable, sql } from 'kysely';
 import type { VisitsTables } from './tables.ts';
 
@@ -18,4 +18,30 @@ export async function setCompleted(trx: DatabaseTransaction, registrationId: str
   const visit = await visits.selectFrom('visits.visit').select(['id', 'version', 'completed_at']).where('registration_id', '=', registrationId).forUpdate().executeTakeFirstOrThrow();
   if ((visit.completed_at !== null) === isCompleted) return;
   await updateRow(visits, 'visits.visit', visit, { completed_at: isCompleted ? sql<Date>`now()` : null });
+}
+
+/** 這次存檔已經占住的就診：帶著讀到的版本更新過了，version 是新的。 */
+export interface ClaimedVisit {
+  id: string;
+  version: number;
+  patient_id: string;
+  payer: 'nhi' | 'self';
+  visit_date: Day;
+}
+
+/** 改就診底下的任何東西之前先占住那一筆就診：讀了之後有人先改過就丟 ChangedError，之後別人拿舊版本也存不了。 */
+export async function claimVisit(trx: DatabaseTransaction, visit: { id: string; version: number }): Promise<ClaimedVisit> {
+  const visits = trx.withTables<VisitsTables>();
+  await updateRow(visits, 'visits.visit', visit, {});
+  return visits.selectFrom('visits.visit').select(['id', 'version', 'patient_id', 'payer', 'visit_date']).where('id', '=', visit.id).executeTakeFirstOrThrow();
+}
+
+/** 一次掛號只有一筆就診。 */
+export async function visitIdOf(trx: DatabaseTransaction, registrationId: string): Promise<string> {
+  return (await trx.withTables<VisitsTables>().selectFrom('visits.visit').select('id').where('registration_id', '=', registrationId).executeTakeFirstOrThrow()).id;
+}
+
+/** 刪掉就診，診斷跟著刪；處方、費用、收付款還連著的，資料庫會擋。 */
+export function deleteVisitRow(trx: DatabaseTransaction, visit: { id: string; version: number }): Promise<void> {
+  return deleteRow(trx.withTables<VisitsTables>(), 'visits.visit', visit);
 }

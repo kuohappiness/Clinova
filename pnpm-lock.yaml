@@ -200,9 +200,18 @@ importers:
 
   apps/server:
     dependencies:
+      '@clinova/billing':
+        specifier: workspace:*
+        version: link:../../modules/billing
       '@clinova/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@clinova/orders':
+        specifier: workspace:*
+        version: link:../../modules/orders
+      '@clinova/patients':
+        specifier: workspace:*
+        version: link:../../modules/patients
       '@clinova/registration':
         specifier: workspace:*
         version: link:../../modules/registration
@@ -222,9 +231,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@clinova/patients':
-        specifier: workspace:*
-        version: link:../../modules/patients
       '@clinova/testing':
         specifier: workspace:*
         version: link:../../packages/testing
@@ -297,6 +303,22 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0))
 
+  modules/billing:
+    dependencies:
+      '@clinova/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      kysely:
+        specifier: 0.29.10
+        version: 0.29.10
+    devDependencies:
+      '@clinova/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0))
+
   modules/codes:
     dependencies:
       '@clinova/database':
@@ -314,6 +336,22 @@ importers:
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0))
 
   modules/imports:
+    dependencies:
+      '@clinova/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      kysely:
+        specifier: 0.29.10
+        version: 0.29.10
+    devDependencies:
+      '@clinova/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0))
+
+  modules/orders:
     dependencies:
       '@clinova/database':
         specifier: workspace:*
