@@ -15,7 +15,7 @@ export interface SourceCount {
   unresolved: number;
 }
 
-/** 核對轉入的筆數。expected 是這次從來源數到的：每張表現在有幾列。problems 是空的才算對得上。
+/** 核對轉入的筆數。整輪讀完才核對。expected 是這次從來源數到的：每張表現在有幾列。problems 是空的才算對得上。
  *  對照指到的那一筆還在不在，這裡查不到（不讀別的模組的表），由轉入程式查。 */
 export async function checkCounts(db: Database, source: string, expected: Record<string, number>): Promise<{ counts: Record<string, SourceCount>; problems: string[] }> {
   const imports = db.withTables<ImportsTables>();
@@ -25,7 +25,7 @@ export async function checkCounts(db: Database, source: string, expected: Record
     sql<number>`count(*) filter (where missing_since is not null)::int`.as('missing'),
     sql<number>`count(*) filter (where missing_since is null and state = 'linked' and unresolved is not null)::int`.as('unresolved'),
     sql<number>`count(*) filter (where state = 'linked' and not exists (select from imports.link where source_row_id = source_row.id))::int`.as('unlinked'),
-    sql<number>`count(*) filter (where missing_since is null and last_run_id < (select max(id) from imports.run where source = ${source}))::int`.as('unread'),
+    sql<number>`count(*) filter (where missing_since is null and last_run_id is distinct from (select max(id) from imports.run where source = ${source}))::int`.as('unread'),
   ]).execute();
 
   const counts: Record<string, SourceCount> = {};

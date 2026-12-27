@@ -93,15 +93,16 @@ test('一輪的筆數是一欄一項；還沒做完的沒有完成時間', async
 
 test('核對筆數：四種狀態加起來等於來源現在的筆數，來源已經刪掉的另外算；沒轉完的欄位也列出來', async () => {
   const source = 'count';
+  const last_run_id = (await add('imports.run', { source })).id;
   const missing_since = new Date();
-  const linked = async (values: Partial<Values<'imports.source_row'>> = {}) => addLink((await addRow({ source, ...values })).id);
+  const linked = async (values: Partial<Values<'imports.source_row'>> = {}) => addLink((await addRow({ source, last_run_id, ...values })).id);
   await linked();
   await linked({ unresolved: { 備用欄: '沒有地方放' } });
   await linked({ missing_since, unresolved: { 備用欄: '沒有地方放' } });
-  await addRow({ source, state: 'pending', reason: '對不到病人' });
-  await addRow({ source, state: 'pending', reason: '對不到病人', missing_since });
-  await addRow({ source, state: 'skipped', reason: '決定不轉' });
-  await addRow({ source, source_table: '舊申報', state: 'later', reason: '等申報的表建好' });
+  await addRow({ source, last_run_id, state: 'pending', reason: '對不到病人' });
+  await addRow({ source, last_run_id, state: 'pending', reason: '對不到病人', missing_since });
+  await addRow({ source, last_run_id, state: 'skipped', reason: '決定不轉' });
+  await addRow({ source, last_run_id, source_table: '舊申報', state: 'later', reason: '等申報的表建好' });
   const counts = {
     舊病人: { linked: 2, pending: 1, later: 0, skipped: 1, missing: 2, unresolved: 1 },
     舊申報: { linked: 0, pending: 0, later: 1, skipped: 0, missing: 0, unresolved: 0 },
@@ -130,8 +131,21 @@ test('核對筆數：漏標一列不見、又漏記一列新的，總數剛好�
 
 test('核對筆數：標「轉好了」卻沒有任何一筆對照，筆數對得上也算失敗；來源已經刪掉的也一樣', async () => {
   const source = 'unlinked';
-  await addLink((await addRow({ source })).id);
-  await addRow({ source });
-  await addRow({ source, missing_since: new Date() });
+  const last_run_id = (await add('imports.run', { source })).id;
+  await addLink((await addRow({ source, last_run_id })).id);
+  await addRow({ source, last_run_id });
+  await addRow({ source, last_run_id, missing_since: new Date() });
   expect((await checkCounts(db as never, source, { 舊病人: 2 })).problems).toEqual(['舊病人：2 列標「轉好了」，卻沒有對到任何一筆']);
+});
+
+test('核對筆數：輪次記成別的來源的，或這個來源一輪都沒有，都算沒讀到', async () => {
+  const source = 'wrong-run';
+  const row = async (last_run_id: string) => addLink((await addRow({ source, last_run_id })).id);
+  const problems = async (count: number) => (await checkCounts(db as never, source, { 舊病人: count })).problems;
+  await row(last_run_id);
+  expect(await problems(1)).toEqual(['舊病人：1 列最近一輪沒有讀到，也沒有標來源已經找不到']);
+  const mine = (await add('imports.run', { source })).id;
+  await row(mine);
+  await row((await add('imports.run', { source: 'other' })).id);
+  expect(await problems(3)).toEqual(['舊病人：2 列最近一輪沒有讀到，也沒有標來源已經找不到']);
 });
