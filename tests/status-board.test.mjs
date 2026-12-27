@@ -232,6 +232,7 @@ test('CI 的守護：檢查工具的測試都在、Windows 的 job 真的跑、�
   assert.match(jobs.app, /^ {10}CLINOVA_REQUIRE_TOOLCHAIN: '1'$/m);
   assert.match(jobs.app, /^ {8}image: postgres:18\.\d+@sha256:[0-9a-f]{64}$/m);
   assert.match(jobs.windows, /^ {6}- run: node --test tests\/setup\.test\.mjs$/m);
+  assert.match(jobs.windows, /^ {6}- run: node --test tests\/device-probe\.test\.mjs$/m);
   // gate：一定會跑；scope、docs、history 必到且 success，只有明列的三個 job 在 docs_only==='true' 時允許 skipped。
   assert.match(jobs.gate, /^ {4}if: always\(\)$/m);
   assert.match(jobs.gate, /DOCS_ONLY: \$\{\{ needs\.scope\.outputs\.docs_only \}\}/);

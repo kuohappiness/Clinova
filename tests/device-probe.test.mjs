@@ -153,6 +153,7 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
   const result = readFileSync(join(work, 'result.txt'), 'utf8');
   t.diagnostic(`${ran.output}\n${readdirSync(work).join(' ')}`);
 
+  t.diagnostic(`PDF ${readFileSync(join(work, 'direct.pdf')).toString('base64')} ${readFileSync(join(work, 'chrome.pdf')).toString('base64')} END`);
   // 列印：從選的那一台印出來（不是預設的那一台），各是一份 3 頁的 PDF。
   for (const label of ['直接送印表機', 'Chrome 列印', 'Edge 列印']) assert.match(result, new RegExp(`${label}：通過（按下到開始印約 [\\d.]+ 秒；造字：方框）\\r?\\n`), label);
   assert.match(result, /點陣式快速列印：跳過/);
