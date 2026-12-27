@@ -1,0 +1,18 @@
+{
+  "name": "@clinova/imports",
+  "version": "0.0.0",
+  "description": "從舊系統轉入的紀錄與對照；現在只有資料表，和核對筆數",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server/index.ts"
+  },
+  "dependencies": {
+    "@clinova/database": "workspace:*",
+    "kysely": "0.29.10"
+  },
+  "devDependencies": {
+    "@clinova/testing": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}

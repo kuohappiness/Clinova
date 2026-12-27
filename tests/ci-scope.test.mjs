@@ -60,6 +60,7 @@ test('isDocOnlyPath：只放行符合 Windows 規則且沒被測試直讀的 doc
   for (const bad of [
     '',
     'docs/plans/ai-collab.md',
+    'docs/tasks/database-tables.md',
     'docs/notes/AUX.md',
     'docs/notes/AUX .md',
     'docs/notes/AUX   .extra.md',
