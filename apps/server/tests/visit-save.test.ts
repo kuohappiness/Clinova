@@ -272,6 +272,11 @@ test('別次就診做過或領過的處方刪不掉，列出是哪幾次；也�
 test('調劑沒有寫是哪一項處方：新輸入的擋下；轉入的放得下，但那張處方箋上的處方就不能刪', async () => {
   const { first, later, prescription_id, order_item_id } = await chronic();
   await unchanged(() => change(later, (trx) => dispense(trx, later, { prescription_id })), problems('沒有寫是哪一項'));
+  // 處方箋也沒寫的一樣擋；本來有寫，後來清成空白也擋。
+  await unchanged(() => change(later, (trx) => dispense(trx, later, {})), problems('沒有寫是哪一項'));
+  const own = await addVisit();
+  const given = await change(own, async (trx) => dispense(trx, own, { order_item_id: await item(trx, own) }));
+  await unchanged(() => change(own, (trx) => edit(trx, 'orders.dispensing', given, { order_item_id: null })), problems('沒有寫是哪一項'));
   await change(later, (trx) => dispense(trx, later, { prescription_id, nth: 2, imported: true }));
   const [seen, order] = [await row('visits.visit', first.id), await row('orders.order_item', order_item_id)];
   await unchanged(() => save((trx) => deleteOrderItem(trx, seen, order)), others(later));
@@ -305,29 +310,38 @@ test('發過藥的處方刪掉後，同一次存檔和之後都還改得了那�
   await change(visit, (trx) => charge(trx, visit, 'copay'));
 });
 
-test('舊資料本來就超領的，次數改多還是不夠也存得了；掛錯的點數改連到另一個自費項目，照樣擋', async () => {
+test('舊資料本來就超領的，次數改多還是不夠也存得了；它或掛錯的點數改連到另一項，照樣擋', async () => {
   const { first, prescription_id, order_item_id } = await chronic(4);
-  await change(first, (trx) => dispense(trx, first, { order_item_id, nth: 4 }));
+  const over = await change(first, (trx) => dispense(trx, first, { order_item_id, nth: 4 }));
   await save((trx) => edit(trx, 'orders.prescription', prescription_id, { times: 2 }));
   await change(first, (trx) => edit(trx, 'orders.prescription', prescription_id, { times: 3 }));
   const [one, two] = await change(first, async (trx) => [await item(trx, first, { funding: 'self' }), await item(trx, first, { funding: 'self' })]);
+  await unchanged(() => change(first, (trx) => edit(trx, 'orders.dispensing', over, { order_item_id: one })), problems(`處方 ${one}）是第 4 次`));
   const wrong = await save((trx) => charge(trx, first, 'nhi_points', { order_item_id: one }));
   await unchanged(() => change(first, (trx) => edit(trx, 'billing.charge', wrong, { order_item_id: two })), problems(`自費的處方 ${two}`));
 });
 
-test('刪就診、改狀態、更正、存檔中途完診，同時來也不會互相卡住：後到的等前一個，再看版本', async () => {
+test('刪就診、刪處方、改狀態、更正、存檔中途改狀態，同時來也不會互相卡住：後到的等前一個，再看版本', async () => {
   const flows = {
     save: async (trx: DatabaseTransaction, visit: Visit, seen: Seen): Promise<unknown> => saveVisit(trx, seen.visit, async () => { await charge(trx, visit, 'copay'); await changeStatus(trx, seen.registration, 'in_progress'); }),
     remove: (trx: DatabaseTransaction, _visit: Visit, seen: Seen): Promise<unknown> => deleteVisit(trx, seen.registration, seen.visit),
     correct: (trx: DatabaseTransaction, _visit: Visit, seen: Seen): Promise<unknown> => correctRegistration(trx, seen.registration, { visit_date: asDay('2026-12-26') }),
+    status: (trx: DatabaseTransaction, _visit: Visit, seen: Seen): Promise<unknown> => changeStatus(trx, seen.registration, 'done'),
+    order: (trx: DatabaseTransaction, _visit: Visit, seen: Seen): Promise<unknown> => deleteOrderItem(trx, seen.visit, seen.order),
   };
-  type Seen = { visit: { id: string; version: number }; registration: { id: string; version: number } };
+  // 刪處方不動掛號，後到的改狀態、更正照樣成功。
+  const apart = ['order,status', 'order,correct'];
+  type Read = { id: string; version: number };
+  type Seen = { visit: Read; registration: Read; order: Read };
   for (const [one, first] of Object.entries(flows)) {
     for (const [two, second] of Object.entries(flows)) {
       const visit = await addVisit();
-      const seen = { visit: await row('visits.visit', visit.id), registration: await row('registration.registration', visit.registration) };
+      const order = await change(visit, (trx) => item(trx, visit));
+      await save((trx) => edit(trx, 'visits.visit', visit.id, { doctor_id: '1' })); // 完診要有醫師
+      const seen = { order: await row('orders.order_item', order), visit: await row('visits.visit', visit.id), registration: await row('registration.registration', visit.registration) };
       // 前一個只占到第一把鎖就停下來，等後面那個也開始了才往下做：順序相反的話，這裡就會互相卡住。
       const result = await race(async (trx) => { await sql`select from registration.registration where id = ${visit.registration} for update`.execute(trx); }, () => save((trx) => second(trx, visit, seen)), (trx) => first(trx, visit, seen));
+      if (apart.includes(`${one},${two}`)) { expect(result, `${one} 先、${two} 後`).toMatchObject({ status: 'fulfilled' }); continue; }
       expect(result, `${one} 先、${two} 後`).toMatchObject({ status: 'rejected', reason: expect.any(ChangedError) });
       // 被資料庫取消的也是 ChangedError，但會帶著原因：那就是互相卡住了
       expect((result as PromiseRejectedResult).reason.cause, `${one} 先、${two} 後`).toBeUndefined();

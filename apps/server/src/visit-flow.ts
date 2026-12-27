@@ -87,7 +87,8 @@ export async function correctRegistration(trx: DatabaseTransaction, registration
 }
 
 /** 刪一項處方，連到它、它的執行、它的調劑的費用一起刪；發過的藥留著調劑紀錄。
- *  回傳就診的新版本：同一次存檔還要改別的，再拿它叫 saveVisit。 */
+ *  回傳就診的新版本：同一次存檔還要改別的，再拿它叫 saveVisit。不要放進 saveVisit 的 work 裡：
+ *  留下的調劑清空了處方，會被當成新輸入卻沒寫處方的，整次退回。 */
 export async function deleteOrderItem(trx: DatabaseTransaction, visit: Read, item: Read): Promise<number> {
   const { id: visitId, version } = await claim(trx, visit);
   await stopIfLinked(trx, { visitId, orderItemId: item.id });

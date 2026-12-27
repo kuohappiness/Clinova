@@ -39,6 +39,7 @@ export async function checkLinks(trx: DatabaseTransaction, visitId: string, same
   const executions = await orders.selectFrom('orders.execution').select(['id', 'patient_id', 'order_item_id']).where('order_item_id', 'in', withNone(itemIds)).execute();
   const dispensings = await orders.selectFrom('orders.dispensing').select(['id', 'patient_id', 'visit_id', 'order_item_id', 'prescription_id', 'nth', 'imported'])
     .where((where) => where.or([
+      where('visit_id', '=', visitId), // 處方與處方箋都沒寫的，只有這裡看得到
       where('order_item_id', 'in', withNone(itemIds)),
       where('prescription_id', 'in', withNone(prescriptions.map(({ id }) => id))),
     ])).execute();
@@ -67,7 +68,7 @@ export async function checkLinks(trx: DatabaseTransaction, visitId: string, same
     if (order_item_id === null && prescription_id === null) continue;
     const item = order_item_id === null ? undefined : itemOf.get(order_item_id);
     const times = sheetOf.get((item ? item.prescription_id : prescription_id) ?? '')?.times ?? 1;
-    if (nth > times) problems.push(`調劑 ${id} 是第 ${nth} 次領，超過可調劑次數`);
+    if (nth > times) problems.push(`調劑 ${id}（${item ? `處方 ${item.id}` : `處方箋 ${prescription_id}`}）是第 ${nth} 次領，超過可調劑次數`);
   }
   const selfPaid = new Set(items.filter(({ funding }) => funding === 'self').map(({ id }) => id));
   const ofSelfPaid = (rows: { id: string; order_item_id: string | null }[]) => rows.filter((row) => row.order_item_id !== null && selfPaid.has(row.order_item_id)).map(({ id }) => id);
