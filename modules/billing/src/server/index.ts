@@ -66,3 +66,7 @@ export function pendingPayments(db: Database | DatabaseTransaction) {
   return db.withTables<BillingTables>().selectFrom('billing.payment')
     .select(['id', 'version', 'visit_ref', 'patient_id', 'payer', 'visit_date', 'kind', 'amount', 'method', 'paid_on', 'refunded_on']).where('visit_id', 'is', null).where('refunded_on', 'is', null).orderBy('visit_date').orderBy('id').execute();
 }
+
+/** 轉入可以寫的表，和從就診抄過來的欄位（docs/tasks/import-rows.md）。 */
+const SAME = ['visit_id', 'patient_id', 'payer', 'visit_date'] as const;
+export const IMPORT_TABLES = { 'billing.charge': SAME, 'billing.payment': [...SAME, 'visit_ref'] } as const;

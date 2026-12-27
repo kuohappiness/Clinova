@@ -6,9 +6,11 @@
   "type": "module",
   "exports": "./src/server.ts",
   "dependencies": {
+    "@clinova/accounts": "workspace:*",
     "@clinova/billing": "workspace:*",
     "@clinova/codes": "workspace:*",
     "@clinova/database": "workspace:*",
+    "@clinova/imports": "workspace:*",
     "@clinova/orders": "workspace:*",
     "@clinova/patients": "workspace:*",
     "@clinova/registration": "workspace:*",

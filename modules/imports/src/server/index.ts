@@ -3,6 +3,8 @@ import { sql } from 'kysely';
 import type { ImportsTables } from './tables.ts';
 
 export type { ImportsTables };
+export * from './store.ts';
+export * from './targets.ts';
 
 /** 來源的一張表：現在有的分成四種狀態；來源已經刪掉的（missing）另外算。 */
 export interface SourceCount {

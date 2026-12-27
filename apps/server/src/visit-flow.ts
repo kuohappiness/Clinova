@@ -64,13 +64,23 @@ async function claim(trx: DatabaseTransaction, visit: Read): Promise<ClaimedVisi
  *  收付款不經過這裡，只看自己的版本：櫃台收錢才不會讓醫師存不了檔。
  *  work 裡要再改就診那一筆時，用給的 version。 */
 export async function saveVisit<Result>(trx: DatabaseTransaction, visit: Read, work: (visit: ClaimedVisit) => Promise<Result>): Promise<Result> {
+  const { claimed, check } = await openVisit(trx, visit);
+  const result = await work(claimed);
+  await check();
+  return result;
+}
+
+/** saveVisit 拆成前後兩半，給轉入用：重跑時多半沒有要改的，真的要改才占住。占住了，存完一定要 check。
+ *  isNew：同一個交易裡剛建立的，底下還沒有東西。 */
+export async function openVisit(trx: DatabaseTransaction, visit: Read, isNew = false): Promise<{ claimed: ClaimedVisit; check: () => Promise<void> }> {
   const claimed = await claim(trx, visit);
   // 舊資料或拆開合併之後，本來就可能有對不起來的：只擋這次存檔新弄出來的，不然那次就診再也改不了。
-  const before = new Set(await visitProblems(trx, claimed));
-  const result = await work(claimed);
-  const problems = (await visitProblems(trx, claimed)).filter((problem) => !before.has(problem));
-  if (problems.length) throw new VisitProblemsError(problems);
-  return result;
+  const before = new Set(isNew ? [] : await visitProblems(trx, claimed));
+  const check = async () => {
+    const problems = (await visitProblems(trx, claimed)).filter((problem) => !before.has(problem));
+    if (problems.length) throw new VisitProblemsError(problems);
+  };
+  return { claimed, check };
 }
 
 async function visitProblems(trx: DatabaseTransaction, visit: ClaimedVisit): Promise<string[]> {

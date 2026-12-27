@@ -4,6 +4,9 @@ import type { VisitsTables } from './tables.ts';
 
 export type { VisitsTables };
 
+/** 就診上只有健保能填的欄位，純自費的一定空白（資料庫的 visit_nhi_only）。 */
+export const INSURED_COLUMNS: readonly string[] = ['department_code', 'identity_code', 'copay_code', 'benefit_code'];
+
 /** 掛號時就要有的空白就診：醫師等開始看才填。imported 要和掛號一樣，之後轉入的內容有缺才放得進來。 */
 export async function addEmptyVisit(
   trx: DatabaseTransaction, visit: Pick<Insertable<VisitsTables['visits.visit']>, 'registration_id' | 'patient_id' | 'payer' | 'visit_date' | 'imported'>,
@@ -36,6 +39,11 @@ export async function claimVisit(trx: DatabaseTransaction, visit: { id: string; 
   return visits.selectFrom('visits.visit').select(['id', 'version', 'patient_id', 'payer', 'visit_date']).where('id', '=', visit.id).executeTakeFirstOrThrow();
 }
 
+/** 先鎖住就診，不改內容，所以版本不變：正在看的人存檔時不會因此存不了。不在了是 undefined。 */
+export function lockVisit(trx: DatabaseTransaction, registrationId: string): Promise<{ id: string; version: number; payer: 'nhi' | 'self' } | undefined> {
+  return trx.withTables<VisitsTables>().selectFrom('visits.visit').select(['id', 'version', 'payer']).where('registration_id', '=', registrationId).forUpdate().executeTakeFirst();
+}
+
 export async function registrationIdOf(trx: DatabaseTransaction, visitId: string): Promise<string | undefined> {
   return (await trx.withTables<VisitsTables>().selectFrom('visits.visit').select('registration_id').where('id', '=', visitId).executeTakeFirst())?.registration_id;
 }
@@ -49,3 +57,9 @@ export async function visitIdOf(trx: DatabaseTransaction, registrationId: string
 export function deleteVisitRow(trx: DatabaseTransaction, visit: { id: string; version: number }): Promise<void> {
   return deleteRow(trx.withTables<VisitsTables>(), 'visits.visit', visit);
 }
+
+/** 轉入可以寫的表，和從就診抄過來的欄位（docs/tasks/import-rows.md）。 */
+export const IMPORT_TABLES = { 'visits.visit': [], 'visits.diagnosis': ['visit_id'] } as const;
+export const VISIT = 'visits.visit';
+/** 就診跟著掛號的欄位，要改就改掛號。 */
+export const FROM_REGISTRATION = ['registration_id', 'patient_id', 'payer', 'visit_date'];

@@ -9,6 +9,7 @@
 | AI 協作流程 | 實作中 | 派第一件低風險的程式給 Gemini，記進試用紀錄 | AI | [入口](plans/ai-collab.md) |
 | Clinova 完整計畫書 | 實作中 | 做完最前面那個還沒過關的階段，剩哪幾項看各階段的表 | 使用者、AI | [入口](plans/master-plan.md) |
 | 門診流程與空間配置 | 討論中 | 拆成掛號、看診、批價、列印的規格 | 使用者 | [入口](plans/visit-flow.md) |
+| 轉入舊系統的資料 | 待審 | 沒參與的 AI 審過，再請使用者決定合併 | Claude | [入口](tasks/import-rows.md) |
 
 ## 等觸發點
 

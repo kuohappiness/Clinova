@@ -40,6 +40,7 @@ modules/<名稱>/
 - **掛號與改狀態**：走 `apps/server/src/visit-flow.ts` 的 `register`、`changeStatus`，空的就診與完診時間才會一起存。
 - **改到就診底下的任何東西**（病歷、診斷、處方、處方箋、療程、執行、調劑、費用）：包在同一個檔的 `saveVisit` 裡，先帶著讀到的版本占住那一筆就診，存完再檢查資料庫擋不到的規矩。沒走它的，程式看不出來：兩邊同時存會變成兩份。收付款例外，只看自己的版本。要動就診的都先鎖掛號、再動就診，新的流程照這個順序。
 - **更正與刪除**：更正病人、日期、健保或純自費用 `correctRegistration`，底下的由資料庫跟著改；刪一項處方用 `deleteOrderItem`（同一次存檔還要改別的，先刪，再拿它回傳的版本叫 `saveVisit`，不要放進 `saveVisit` 裡面），刪就診用 `deleteVisit`。連到別次就診的會先擋下，並列出是哪幾次。
+- **轉入舊系統的資料**：走 `pnpm import-rows`（[規格](../docs/tasks/import-rows.md)）。加了一張可以轉入的表，就列進那個模組的 `IMPORT_TABLES`；交易裡有一段可以失敗的，用 `savePart`。
 - **查同一個人的資料**：合併過的病歷不搬動資料，要一起查的是哪幾份，由主程式用病人資料模組的 `samePersonIds` 查好，別的模組拿編號查自己的表。
 - 升級檔裡不寫 `commit`、`set`；可以延後的限制，要延後時自己寫 `set constraints all deferred`。模組拿掉了，它的升級檔也不刪。
 - 事件、權限這類名稱寫成 `patients:changed`，不用句點，才不會被當成資料表擋下。
