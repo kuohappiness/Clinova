@@ -275,7 +275,8 @@ test('編號換了人：別張表的資料也不進舊病歷，原本的不動�
 test('看不出是不是同一位：姓名和生日沒有一樣沒變的，連證號也比不出來，就先不動；改名、補生日照樣更新', async () => {
   const person0 = { name: '虛構甲', birth: '1980-01-01', phones: ['1'] };
   const blank = null as unknown as string;
-  const cases: [string, PatientOptions, PatientOptions, boolean][] = [
+  type Case = PatientOptions & { raw?: string };
+  const cases: [string, Case, Case, boolean][] = [
     ['新的人生日空白', person0, { name: '虛構乙', birth: blank, phones: ['2'] }, false],
     ['新的人姓名空白', person0, { name: blank, birth: '1990-09-09', phones: ['2'] }, false],
     ['兩樣都變空白', person0, { name: blank, birth: blank, phones: ['2'] }, false],
@@ -288,13 +289,14 @@ test('看不出是不是同一位：姓名和生日沒有一樣沒變的，連�
     ['改名，生日空白但證號沒變', { ...person0, birth: blank, id: 'ID' }, { name: '虛構乙', birth: blank, phones: ['2'], id: 'ID' }, true],
     ['姓名都有解不開的字，生日換掉', { ...person0, name: '虛\ufffd' }, { name: '虛\ufffd', birth: '1990-09-09', phones: ['2'] }, false],
     ['姓名有解不開的字，生日沒變', { ...person0, name: '虛\ufffd' }, { ...person0, name: '虛\ufffd', phones: ['2'] }, true],
+    ['生日空白，姓名從一個壞字換成另一個', { ...person0, name: '\ufffd', birth: blank, raw: 'ff' }, { name: '\ufffd', birth: blank, phones: ['2'], raw: 'fe' }, false],
     ['一直都空白', { name: blank, birth: blank, phones: ['1'] }, { name: blank, birth: blank, phones: ['2'] }, true],
   ];
   for (const [name, before, after, isUpdated] of cases) {
     const source = newSource();
-    const packs = (options: PatientOptions, ...more: Pack[]) => {
+    const packs = (options: Case, ...more: Pack[]) => {
       const pack = patient('a', { ...options, ...(options.id && { id: idOf(source, options.id) }) });
-      pack.rows[0]!.pieces![0]!.review = { ...(!options.name && { name: missing() }), ...(!options.birth && { birth_date: missing() }) };
+      pack.rows[0]!.pieces![0]!.review = { ...(!options.name && { name: missing() }), ...(options.raw && { name: { raw: { hex: options.raw }, reason: '要確認' } }), ...(!options.birth && { birth_date: missing() }) };
       return [pack, visit('1'), ...more];
     };
     await runWell(source, packs(before));
@@ -373,20 +375,45 @@ test('兩位病人病歷號重複：先拿到的那位留著，另一位的其�
   expect((await sourceRow(source, 'people', 'd')).unresolved).toEqual({ 病歷號: '這個位置已經有別的，沒有建立' });
 });
 
+test('病人的編號有過好幾列：留下的是同一天生日的另一個人，也擋得住；證號沒變的照常更新', async () => {
+  for (const isSame of [false, true]) {
+    const source = newSource();
+    const before = patient('a', { id: idOf(source, 'a'), phones: ['1'] });
+    const after = patient('a', { id: idOf(source, isSame ? 'a' : 'b'), name: '虛構乙', phones: ['2'] });
+    await runWell(source, [before]);
+    await runWell(source, [{ rows: [{ ...before.rows[0]!, state: 'pending', reason: '編號重複', pieces: [] }] }]);
+    for (let round = 0; round < 3; round += 1) await runWell(source, [after]);
+    expect(await person(source, 'a')).toMatchObject({ name: isSame ? '虛構乙' : '虛構甲' });
+    expect((await targets(source, 'people', 'a', 'patients.contact')).map(({ value }) => value)).toEqual([isSame ? '2' : '1']);
+  }
+});
+
 test('品項的編號有過好幾列，留下來的和原本不同：先不換、列出來，決定了才換', async () => {
   const source = newSource();
   const packs = (name: string, isWaiting = false): Pack[] => [{ rows: [{ table: 'items', key: 'k', raw: { name }, ...(isWaiting ? { state: 'pending', reason: '編號重複' } : { pieces: [{ table: 'codes.local_item', values: { kind: 'drug', short_code: source, name } }] }) }] }];
   const name = async () => (await targets(source, 'items', 'k', 'codes.local_item'))[0]!.name;
+  const set = (key: string): Pack => ({ rows: [{ table: 'sets', key, raw: { key }, pieces: [
+    { table: 'orders.item_set', part: '組合', values: { name: `${source} ${key}` } },
+    { table: 'orders.item_set_line', part: 'k', auto_seq: true, values: {}, refs: { set_id: { row: 0, target: 'orders.item_set', part: '組合' }, local_item_id: { table: 'items', key: 'k', target: 'codes.local_item' } } },
+  ] }] });
+  const linesOfSet = async (key: string) => (await targets(source, 'sets', key, 'orders.item_set_line')).length;
   await runWell(source, packs('甲'));
   await runWell(source, packs('甲', true));
   expect((await runWell(source, packs('甲'))).waiting).toEqual([]);
-  await runWell(source, packs('甲', true));
-  for (let round = 0; round < 2; round += 1) expect((await runWell(source, packs('乙'))).waiting).toMatchObject([{ target_table: 'codes.local_item', state: 'conflict' }]);
-  expect(await name()).toBe('甲');
+  // 確定沒有換過，之後照平常的規則改。
+  await runWell(source, [...packs('甲二'), set('old')]);
+  expect([await name(), await linesOfSet('old')]).toEqual(['甲二', 1]);
+  await runWell(source, [...packs('甲二', true), set('old')]);
+  // 人把說明清掉了也一樣擋得住。
+  await edit('imports.source_row', (await sourceRow(source, 'items', 'k')).id, { unresolved: null });
+  // 還沒決定之前：原本連著的照舊，新的不連過去。
+  for (let round = 0; round < 2; round += 1) expect((await runWell(source, [...packs('乙'), set('old'), set('new')])).waiting).toMatchObject([{ target_table: 'codes.local_item', state: 'conflict' }]);
+  expect([await name(), await linesOfSet('old'), await linesOfSet('new')]).toEqual(['甲二', 1, 0]);
+  expect((await sourceRow(source, 'sets', 'new')).unresolved).toEqual({ k: '對不到items的那一筆' });
   await decideLink(db, ACTOR, await linkId(source, 'items', 'k', 'codes.local_item'), 'theirs');
-  expect((await runWell(source, packs('乙'))).waiting).toEqual([]);
-  expect(await name()).toBe('乙');
-  await runWell(source, packs('丙'));
+  expect((await runWell(source, [...packs('乙'), set('old'), set('new')])).waiting).toEqual([]);
+  expect([await name(), await linesOfSet('old'), await linesOfSet('new')]).toEqual(['乙', 1, 1]);
+  await runWell(source, [...packs('丙'), set('old'), set('new')]);
   expect(await name()).toBe('丙');
 });
 

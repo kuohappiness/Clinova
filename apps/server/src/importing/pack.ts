@@ -17,7 +17,7 @@ import { type Matched, matchGroup } from './match.ts';
 type Json = Record<string, unknown>;
 export type Known = Map<string, KnownRow>;
 /** 連到別包的：記在同一個交易裡的每一包共用，沒找到的不記。 */
-export type Refs = Map<string, { id: string; isOtherPerson: boolean }>;
+export type Refs = Map<string, { id: string; isOtherPerson: boolean; isUnsure: boolean }>;
 
 export interface Context {
   source: string;
@@ -56,7 +56,7 @@ interface Built {
 /** 記帳用的，不是換好的內容。
  *  #sets 整組的（記在掛號）、#sent 上次送來的 unresolved、#theirs 等人決定時來源的內容、#take 決定以來源為準時這邊是第幾版、
  *  #fixed 這邊更正過掛號的病人或健保、純自費、#self 這邊是純自費所以放不進來、#with 跟著哪一組一起決定、#gone 來源沒有這一筆了、#identity 換了人、#manual 要在這邊更正、#changed 這邊刪掉之後來源又改過、
- *  #unsure 編號之前有好幾列，留下來的不一定是原本那一列。 */
+ *  #unsure 來源的這個編號送來過不能轉的（例如有好幾列），之後留下來的不一定是原本那一列。 */
 const MARKS = ['#sets', '#sent', '#theirs', '#take', '#with', '#gone', '#identity', '#manual', '#fixed', '#self', '#changed', '#unsure'];
 /** 內容換新時照樣留著的。 */
 const KEPT = ['#sets', '#sent'];
@@ -78,19 +78,18 @@ function withoutInsured(piece: Piece): Piece {
   const [values, review] = [omit(piece.values), omit(piece.review)];
   return Object.values(piece.values).filter((value) => !isBlank(value)).length === Object.values(values).filter((value) => !isBlank(value)).length ? piece : { ...piece, values, review };
 }
-/** 編號可能換了人：姓名和生日至少要有一樣沒變，才看得出是同一位；有空白、比不出來的，再看證號。 */
-function isMaybeOther(item: Item, identity: string[], old: Json, now: Json): boolean {
+/** 編號可能換了人：姓名和生日至少要有一樣沒變，才看得出是同一位；有空白、比不出來的，再看證號。
+ *  isUnsure：這個編號有過好幾列，姓名和生日只有一樣沒變還不夠，也要看證號。 */
+function isMaybeOther(item: Item, identity: string[], old: Json, now: Json, isUnsure: boolean): boolean {
   const both = identity.map((name) => [old[name] ?? null, now[name] ?? null]);
-  if (both.some(([before, after]) => isClear(before) && before === after)) return false;
+  if (!isUnsure && both.some(([before, after]) => isClear(before) && before === after)) return false;
   // 都沒變：解不開的字看起來一樣，所以連原始內容一起比。
   const given = (base: Json) => identity.map((name) => [base[name] ?? null, (base.review as Review | undefined)?.[name]?.raw ?? null]);
   if (isDeepStrictEqual(given(old), given(now))) return false;
-  if (both.flat().every(isClear)) return true;
+  if (both.every(([before, after]) => isClear(before) && isClear(after) && before !== after)) return true;
   const numbers = item.row.pieces.filter(({ table, values }) => table === PATIENT_NUMBER && PERSONAL_NUMBERS.includes(String(values.kind)));
   return !numbers.some(({ values }) => item.known!.links.some(({ target_table, base }) => target_table === PATIENT_NUMBER && base.kind === values.kind && base.value === values.value));
 }
-/** 轉好的一列現在不能轉，記在 unresolved 的名稱與開頭。 */
-const [WHOLE_ROW, NOT_NOW] = ['整列', '來源現在不能轉：'];
 /** 別的還連著，刪不掉。 */
 const STILL_LINKED = '23503';
 
@@ -107,6 +106,7 @@ export async function loadKnown(trx: DatabaseTransaction, { source }: Context, p
   return known;
 }
 
+const foundBy = (link: KnownLink) => ({ id: link.target_id, isOtherPerson: link.base['#identity'] === true, isUnsure: link.base['#unsure'] === true });
 const symbolOf = (table: string, key: string, target: string, part: string) => JSON.stringify([table, key, target, part]);
 function refOf(symbol: string): Ref {
   const [table, key, target, part] = JSON.parse(symbol) as [string, string, string, string];
@@ -120,7 +120,7 @@ export async function loadRefs(trx: DatabaseTransaction, { source }: Context, pa
   const rows = [...known.values(), ...(await loadRows(trx, source, [...wanted.values()])).values()];
   const alive = await aliveTargets(trx, rows.flatMap((row) => row.links));
   return new Map(rows.flatMap((row) => row.links.filter((link) => alive.has(pieceKey(link.target_table, link.target_id)))
-    .map((link) => [symbolOf(row.source_table, row.source_key, link.target_table, link.part), { id: link.target_id, isOtherPerson: link.base['#identity'] === true }])));
+    .map((link) => [symbolOf(row.source_table, row.source_key, link.target_table, link.part), foundBy(link)])));
 }
 
 /** 做做看：碰到預料中的那幾種錯，退回這一段、回 undefined。 */
@@ -232,7 +232,13 @@ export class Importer {
     const [states, hold] = [this.#states, this.#hold];
     // 對照要連到來源的列，所以新的列先存。
     const news = this.#items.filter((item) => !item.known);
-    for (const item of this.#items) if (item.known?.links.length && item.row.state !== 'linked') this.#note(item, WHOLE_ROW, `${NOT_NOW}${item.row.reason}`);
+    for (const item of this.#items) {
+      if (!item.known?.links.length || item.row.state === 'linked') continue;
+      this.#note(item, '整列', `來源現在不能轉：${item.row.reason}`);
+      // 就診看掛號；病人只記在病人那一筆，回來時看有沒有換人。
+      const patient = item.known.links.find(({ target_table }) => target_table === PATIENT);
+      for (const link of this.#pack.visit ? [] : patient ? [patient] : item.known.links) if (!link.base['#unsure']) await this.#setLink(link, { base: { ...link.base, '#unsure': true } });
+    }
     const added = await addRows(this.#trx, this.#context.run, this.#context.source, news.map((item) => ({ table: item.row.table, key: item.key, values: this.#rowValues(item, states.get(item)!) })));
     for (const [at, item] of news.entries()) item.known = added[at];
     const active = this.#items.filter((item) => states.get(item)!.state === 'linked' && item.row.state === 'linked');
@@ -325,7 +331,7 @@ export class Importer {
   // ---- 換成要存的內容 ----
 
   /** 連到的那一筆在這邊的編號；對不到或已經不在是 undefined。 */
-  async #resolve(ref: Ref): Promise<{ symbol: string; id: string | undefined; isOtherPerson: boolean; isDeleted?: boolean }> {
+  async #resolve(ref: Ref): Promise<{ symbol: string; id: string | undefined; isOtherPerson: boolean; isUnsure?: boolean; isDeleted?: boolean }> {
     const local = ref.row === undefined ? undefined : this.#items[ref.row];
     if (ref.row !== undefined && !local) throw new FormatProblem('連到的那一列不在這一包裡');
     const [table, key] = local ? [local.row.table, local.key] : [ref.table!, ref.key!];
@@ -338,7 +344,7 @@ export class Importer {
     // 這一包剛建立的一定在；記下的要確認這邊沒有刪掉。
     const isThere = link && (this.#newLinks.includes(link) || (await aliveTargets(this.#trx, [link])).size > 0);
     if (!isThere) return { symbol, id: undefined, isOtherPerson: false, isDeleted: link !== undefined };
-    const found = { id: link.target_id, isOtherPerson: link.base['#identity'] === true };
+    const found = foundBy(link);
     this.#refs.set(symbol, found);
     return { symbol, ...found };
   }
@@ -353,9 +359,9 @@ export class Importer {
     const deleted: Built['deleted'] = [];
     let blocked: string | undefined;
     for (const [column, ref] of Object.entries(piece.refs)) {
-      const { symbol, id: found, isOtherPerson, isDeleted } = await this.#resolve(ref);
-      // 連到的那個編號現在有好幾列，不知道是哪一列：原本就連著的照舊，新的不連。
-      const isUnsure = ref.target !== PATIENT && ref.row === undefined && this.#context.held.has(rowKey(ref.table!, ref.key!))
+      const { symbol, id: found, isOtherPerson, isUnsure: isWaiting, isDeleted } = await this.#resolve(ref);
+      // 連到的那個編號現在有好幾列，或留下來的還在等人決定：原本就連著的照舊，新的不連。
+      const isUnsure = ref.target !== PATIENT && ref.row === undefined && (isWaiting || this.#context.held.has(rowKey(ref.table!, ref.key!)))
         && !item.known?.links.some(({ target_table, part, base }) => target_table === piece.table && part === piece.part && ((base['#refs'] ?? {}) as Json)[column] === symbol);
       const id = isUnsure ? undefined : found;
       refs[column] = id === undefined ? null : symbol;
@@ -452,7 +458,7 @@ export class Importer {
       if (row.state !== 'linked' && known.links.length) return false;
       if (state !== 'linked') continue;
       if (known.unresolved && Object.keys(known.unresolved).some((name) => !(name in row.unresolved))) return false;
-      if (known.links.some((link) => link.state === 'conflict' || link.state === 'deleted_here_changed' || link.base['#take'])) return false;
+      if (known.links.some((link) => link.state === 'conflict' || link.state === 'deleted_here_changed' || link.base['#take'] || link.base['#unsure'])) return false;
       if (!isDeepStrictEqual(sentOf(known), Object.keys(row.unresolved)) && known.links.length) return false;
       if (Object.values(storedSets(known)).some((set) => set.theirs || set.take) || !await this.#isSourceSame(item)) return false;
     }
@@ -615,7 +621,7 @@ export class Importer {
     if (!target) return this.#noteGone(item, built);
     const accept = () => this.#setLink(link, { base: { ...built.base, ...keep(link.base, KEPT) }, state: 'ok' });
     if (target.isSame) {
-      if (!isSourceSame || link.state !== 'ok') await accept();
+      if (!isSourceSame || link.state !== 'ok' || link.base['#unsure']) await accept();
       return;
     }
     const symbol = symbolOf(item.row.table, item.key, table, part);
@@ -623,15 +629,15 @@ export class Importer {
     const isUndone = table === REGISTRATION && link.base['#manual'] === true && (target.ours.payer !== built.base.payer || asText(target.ours.patient_id) !== asText(refIds.patient_id));
     if (isSourceSame && !isUndone && !this.#stuck.has(symbol) && !(link.base['#with'] && link.base['#take'] === target.version)) {
       // 來源改回上次的樣子：不用再決定了，這邊補正過的照舊。
-      if (link.state !== 'ok' || link.base['#take']) await accept();
+      if (link.state !== 'ok' || link.base['#take'] || link.base['#unsure']) await accept();
       return;
     }
     const conflict = async (reason: string, marks: Json) => {
       this.#note(item, labelOf(built.piece), reason);
-      const base = { ...old, ...keep(link.base, KEPT), ...marks };
+      const base = { ...old, ...keep(link.base, [...KEPT, '#unsure']), ...marks };
       if (link.state !== 'conflict' || !isDeepStrictEqual(link.base, base)) await this.#setLink(link, { base, state: 'conflict' });
     };
-    if (identity.length && isMaybeOther(item, identity, old, built.base)) return conflict('來源的這個編號可能換了人', { '#identity': true });
+    if (identity.length && isMaybeOther(item, identity, old, built.base, link.base['#unsure'] === true)) return conflict('來源的這個編號可能換了人', { '#identity': true });
     const oldRefs = await this.#oldRefs(old);
     let before = old;
     let isOurPatient = true;
@@ -651,7 +657,8 @@ export class Importer {
     const isTaken = link.base['#take'] === (table === VISIT ? this.#visitVersion : target.version);
     const theirs = { '#theirs': built.base, ...(isTaken && { '#take': link.base['#take'] }), ...(!isOurPatient && { '#fixed': true }) };
     const group = this.#frozen.get(symbol);
-    if (!isTaken && this.#isUnsure(item, link)) return conflict('這個編號之前有好幾列，看不出留下來的是不是原本那一列', { ...theirs, '#unsure': true });
+    // 病人已經在上面看過有沒有換人。
+    if (!isTaken && !identity.length && link.base['#unsure']) return conflict('這個編號之前有好幾列，看不出留下來的是不是原本那一列', theirs);
     if (group) return conflict('連著的費用或收付款兩邊都改過，先不動', { ...theirs, '#with': group });
     if (built.blocked) return conflict(built.blocked, theirs);
     if (this.#isOursSelf && isInsured(built.piece)) return conflict(ONLY_SELF, { ...theirs, '#self': true });
@@ -676,12 +683,6 @@ export class Importer {
     } else await update();
     this.#written.push({ table: link.target_table, id: link.target_id, given: built.values });
     await accept();
-  }
-
-  /** 上一輪還不能轉，這一輪回來卻不一樣了：同一個編號可能留下了另一列。病人另外看有沒有換人，就診看掛號。 */
-  #isUnsure(item: Item, link: KnownLink): boolean {
-    if (this.#pack.visit || item.row.pieces.some(({ identity }) => identity.length)) return false;
-    return link.base['#unsure'] === true || String(item.known!.unresolved?.[WHOLE_ROW] ?? '').startsWith(NOT_NOW);
   }
 
   async #changeRegistration(row: { id: string; version: number }, { patient_id: _patient, payer: _payer, visit_date, ...changes }: Json, ours: Json): Promise<void> {
@@ -760,7 +761,7 @@ export class Importer {
       const reason = await this.#patientProblem(item);
       if (!reason) continue;
       held.add(item);
-      if (!item.known!.links.length || !await this.#isSourceSame(item)) this.#keep(item, WHOLE_ROW, reason);
+      if (!item.known!.links.length || !await this.#isSourceSame(item)) this.#keep(item, '整列', reason);
     }
     items = items.filter((item) => !held.has(item));
     const wanted = new Map(items.map((item) => [item, new Set(item.row.pieces.map((piece) => pieceKey(piece.table, piece.part)))]));
