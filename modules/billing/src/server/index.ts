@@ -41,7 +41,7 @@ export interface Balance {
   uncertain: boolean;
 }
 
-/** 這一欄有待確認、還沒處理完。 */
+/** 這一欄有待確認、還沒處理完。空白的種類與金額一定標了待確認，由資料庫保證。 */
 const isPending = (column: string) => sql`coalesce(review ? ${column}::text and not review -> ${column}::text ? 'resolved_at', false)`;
 
 /** 每次就診各欠多少，一次就診一筆。健保點數、政府代付、押金都不算；就診刪掉後留下的收款不會拿來抵。 */
@@ -51,11 +51,11 @@ export async function visitBalances(db: Database | DatabaseTransaction, visitIds
     from (select distinct unnest(${visitIds}::bigint[]) as visit_id) visit
     left join (
       select visit_id, sum(case when kind = 'discount' then -amount when kind in ('copay', 'self') then amount end) as total,
-        bool_or(kind is null or ${isPending('kind')} or (kind in ('copay', 'self', 'discount') and (amount is null or ${isPending('amount')}))) as uncertain
+        bool_or(${isPending('kind')} or (kind in ('copay', 'self', 'discount') and ${isPending('amount')})) as uncertain
       from billing.charge where visit_id = any (${visitIds}::bigint[]) group by visit_id
     ) charge using (visit_id)
     left join (
-      select visit_id, sum(amount) as total, bool_or(amount is null or ${isPending('amount')}) as uncertain
+      select visit_id, sum(amount) as total, bool_or(${isPending('amount')}) as uncertain
       from billing.payment where visit_id = any (${visitIds}::bigint[]) and kind in ('charge', 'debt') group by visit_id
     ) payment using (visit_id)`.execute(db);
   return new Map(rows.map(({ visit_id, ...balance }) => [visit_id, balance]));

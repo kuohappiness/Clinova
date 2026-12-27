@@ -35,28 +35,36 @@ export async function checkLinks(trx: DatabaseTransaction, visitId: string, same
       where('id', 'in', where.selectFrom('orders.dispensing').select('prescription_id').where('visit_id', '=', visitId).$narrowType<{ prescription_id: NotNull }>()),
     ])).orderBy('id').forShare().execute();
   const courses = await orders.selectFrom('orders.course').select(['id', 'patient_id'])
-    .where((where) => where.or([where('visit_id', '=', visitId), where('id', 'in', withNone(items.flatMap(({ course_id }) => course_id ?? [])))])).orderBy('id').forShare().execute();
-  const coursesUsedBy = await orders.selectFrom('orders.order_item').select(['id', 'patient_id']).where('course_id', 'in', withNone(courses.map(({ id }) => id))).execute();
+    .where('id', 'in', withNone(items.flatMap(({ course_id }) => course_id ?? []))).orderBy('id').forShare().execute();
   const executions = await orders.selectFrom('orders.execution').select(['id', 'patient_id', 'order_item_id']).where('order_item_id', 'in', withNone(itemIds)).execute();
   const dispensings = await orders.selectFrom('orders.dispensing').select(['id', 'patient_id', 'order_item_id', 'prescription_id', 'nth'])
     .where((where) => where.or([
-      where('visit_id', '=', visitId),
       where('order_item_id', 'in', withNone(itemIds)),
       where('prescription_id', 'in', withNone(prescriptions.map(({ id }) => id))),
     ])).execute();
 
   const problems: string[] = [];
-  const same = new Set(samePerson);
-  for (const [what, rows] of [['處方', items], ['處方箋', prescriptions], ['療程', courses], ['同一個療程的處方', coursesUsedBy], ['執行', executions], ['調劑', dispensings]] as const) {
-    for (const row of rows) if (!same.has(row.patient_id)) problems.push(`${what} ${row.id} 不是同一位病人的`);
-  }
   const itemOf = new Map(items.map((item) => [item.id, item]));
-  const timesOf = new Map(prescriptions.map(({ id, times }) => [id, times]));
+  const sheetOf = new Map(prescriptions.map((sheet) => [sheet.id, sheet]));
+  const courseOf = new Map(courses.map((course) => [course.id, course]));
+  // 一條連結一句：拆開合併之後本來就跨兩位病人的連結，和這次新連上的才分得出來。
+  // 兩頭都不是這位病人的，和這次就診無關。
+  const same = new Set(samePerson);
+  const link = (what: string, row: { id: string; patient_id: string }, target: string, found: { id: string; patient_id: string } | undefined) => {
+    if (found && same.has(row.patient_id) !== same.has(found.patient_id)) problems.push(`${what} ${row.id} 連到的${target} ${found.id} 不是同一位病人的`);
+  };
+  for (const row of executions) link('執行', row, '處方', itemOf.get(row.order_item_id));
+  for (const row of dispensings) {
+    link('調劑', row, '處方', itemOf.get(row.order_item_id ?? ''));
+    link('調劑', row, '處方箋', sheetOf.get(row.prescription_id ?? ''));
+  }
+  for (const row of items) link('處方', row, '療程', courseOf.get(row.course_id ?? ''));
+
   for (const { id, order_item_id, prescription_id, nth } of dispensings) {
     // 處方已經刪掉、又沒有處方箋的，不知道可以領幾次。
     if (order_item_id === null && prescription_id === null) continue;
     const item = order_item_id === null ? undefined : itemOf.get(order_item_id);
-    const times = timesOf.get((item ? item.prescription_id : prescription_id) ?? '') ?? 1;
+    const times = sheetOf.get((item ? item.prescription_id : prescription_id) ?? '')?.times ?? 1;
     if (nth > times) problems.push(`調劑 ${id} 是第 ${nth} 次領，這項處方只能領 ${times} 次`);
   }
   const selfPaid = new Set(items.filter(({ funding }) => funding === 'self').map(({ id }) => id));
