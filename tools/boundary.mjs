@@ -124,6 +124,8 @@ export function directUpdates(path, text) {
     // 解構拿出來的：const { updateTable } = trx。
     if (node.type === 'ObjectPattern') for (const { key } of node.properties) if (UPDATE_CALLS.has(key?.name ?? key?.value)) add(key.start);
     if (node.type === 'Literal' && typeof node.value === 'string' && UPDATE_SQL.test(node.value)) add(node.start);
+    // 只在 sql`…` 裡看沒寫 schema 的 truncate：畫面樣式也有叫這個名稱的。
+    if (node.type === 'TaggedTemplateExpression' && node.tag.name === 'sql' && /\btruncate\s/i.test(node.quasi.quasis.map(({ value }) => value.raw).join(' x '))) add(node.start);
     // 變數的位置補一個字，表名是變數的也看得到。
     if (node.type === 'TemplateLiteral' && UPDATE_SQL.test(node.quasis.map(({ value }) => value.raw).join(' x '))) add(node.start);
     return Object.values(node).forEach(visit);

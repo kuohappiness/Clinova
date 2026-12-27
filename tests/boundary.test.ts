@@ -120,7 +120,7 @@ test.each([
   ['schema 用樣板字串給', query('db.withSchema(`patients`)'), queryAt],
   ['schema 加了 as', query("db.withSchema('patients' as 'patients')"), queryAt],
   ['用中括號叫 withSchema', query("db['withSchema']('patients')"), queryAt],
-  ...["db.updateTable('visits.visit').set({})", "db['updateTable']('visits.visit')", 'db[`updateTable`]("visits.visit")', 'const { updateTable } = db', "db.insertInto('visits.visit').onConflict((c) => c.column('id').doUpdateSet({}))", "db.mergeInto('visits.visit')", "db.deleteFrom('visits.visit')", 'sql`delete from visits.visit`', 'sql`truncate visits.visit`', 'sql`truncate table ${table}`',
+  ...["db.updateTable('visits.visit').set({})", "db['updateTable']('visits.visit')", 'db[`updateTable`]("visits.visit")', 'const { updateTable } = db', "db.insertInto('visits.visit').onConflict((c) => c.column('id').doUpdateSet({}))", "db.mergeInto('visits.visit')", "db.deleteFrom('visits.visit')", 'sql`delete from visits.visit`', 'sql`truncate visits.visit`', 'sql`truncate table ${table}`', 'sql`truncate ${table}`', 'sql`truncate only visit`',
     'sql`update visits.visit set note = null`', 'sql`update only "visits"."visit" as v set note = null`', 'sql`update visits.${table} set note = null`', 'sql`update ${table} set note = null`', "sql.raw('UPDATE visits.visit SET note = null')",
     'sql`insert into visits.visit values (1) on conflict (id) do update set note = null`', 'sql`merge into visits.visit using x on true when matched then delete`', "db.updateTable('visits.visit'); // version-ok:"]
     .map((code): [string, Record<string, string>, string] => [`沒帶版本就改：${code}`, query(code), 'modules/visits/src/server/index.ts:2  修改與刪除用 updateRow']),
