@@ -9,6 +9,8 @@
 | AI 協作流程 | 實作中 | 派第一件低風險的程式給 Gemini，記進試用紀錄 | AI | [入口](plans/ai-collab.md) |
 | Clinova 完整計畫書 | 實作中 | 做完最前面那個還沒過關的階段，剩哪幾項看各階段的表 | 使用者、AI | [入口](plans/master-plan.md) |
 | 門診流程與空間配置 | 討論中 | 拆成掛號、看診、批價、列印的規格 | 使用者 | [入口](plans/visit-flow.md) |
+| 匯入代碼檔 | 待審 | 和[建立資料表](tasks/database-tables.md)一起請使用者看，等它的第 1 段合併後開始 | 使用者 | [入口](tasks/code-files.md) |
+| 建立資料表 | 待審 | 請使用者看過欄位，同意後開始第 1 段 | 使用者 | [入口](tasks/database-tables.md) |
 
 ## 等觸發點
 
