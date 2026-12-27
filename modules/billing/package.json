@@ -1,0 +1,18 @@
+{
+  "name": "@clinova/billing",
+  "version": "0.0.0",
+  "description": "費用明細與收付款的資料；現在只有資料表、每次就診的欠款，和刪除就診會用到的存檔",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server/index.ts"
+  },
+  "dependencies": {
+    "@clinova/database": "workspace:*",
+    "kysely": "0.29.10"
+  },
+  "devDependencies": {
+    "@clinova/testing": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}
