@@ -203,6 +203,9 @@ importers:
       '@clinova/billing':
         specifier: workspace:*
         version: link:../../modules/billing
+      '@clinova/codes':
+        specifier: workspace:*
+        version: link:../../modules/codes
       '@clinova/database':
         specifier: workspace:*
         version: link:../../packages/database

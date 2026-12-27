@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { asDay, migrate, openDatabase, readMigrations, saveAs, SYSTEM_ACCOUNT_ID } from '@clinova/database';
+import { asDay, migrate, openDatabase, readMigrations, saveAs, SYSTEM_ACCOUNT_ID, updateRow } from '@clinova/database';
 import { startTestDatabase, type TestDatabase } from '@clinova/testing';
 import type { Insertable, Kysely } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -109,15 +109,35 @@ test('匯入過的檔：同一種、指紋相同的擋下；指紋與筆數的�
   await expect(add('codes.file', { ...FILE, sha256: 'b'.repeat(64), row_count: -1 })).rejects.toMatchObject({ constraint: 'file_row_count_not_negative' });
 });
 
-test('自訂品項：使用中的簡稱不能重複；停用的、轉入的不檢查', async () => {
-  const item = { kind: 'drug', short_code: 'abc', name: '虛構藥' } satisfies Values<'codes.local_item'>;
-  const once = { constraint: 'local_item_short_code_once' };
-  await add('codes.local_item', { ...item, disabled_at: new Date() });
-  await add('codes.local_item', { ...item, imported: true });
-  await add('codes.local_item', { ...item, imported: true });
-  await add('codes.local_item', item);
-  await expect(add('codes.local_item', item)).rejects.toMatchObject(once);
-  await add('codes.local_item', { ...item, short_code: 'ABC' });
+test('匯入過的檔：從舊系統補的沒有檔，指紋與筆數可以空白；官方的不行', async () => {
+  const legacy = { kind: 'legacy', title: '虛構的舊系統' } satisfies Values<'codes.file'>;
+  await add('codes.file', legacy);
+  await add('codes.file', legacy);
+  for (const missing of [{ sha256: null }, { row_count: null }]) {
+    await expect(add('codes.file', { ...FILE, sha256: 'd'.repeat(64), ...missing })).rejects.toMatchObject({ constraint: 'file_official_complete' });
+  }
+});
+
+/** 使用中的簡稱：先有的 × 後加的，都是「轉入」以外的組合才擋。 */
+test('自訂品項：新輸入的簡稱不能和任何使用中的重複，轉入的彼此可以', async () => {
+  const item = (short_code: string, imported = false) => ({ kind: 'drug', short_code, name: '虛構藥', imported }) satisfies Values<'codes.local_item'>;
+  const once = { code: '23P01', constraint: 'local_item_short_code_once' };
+  await add('codes.local_item', item('new'));
+  await expect(add('codes.local_item', item('new'))).rejects.toMatchObject(once);
+  await expect(add('codes.local_item', item('new', true))).rejects.toMatchObject(once);
+  await add('codes.local_item', item('NEW'));
+
+  await add('codes.local_item', item('old', true));
+  const { id } = await add('codes.local_item', item('old', true));
+  await expect(add('codes.local_item', item('old'))).rejects.toMatchObject(once);
+
+  await add('codes.local_item', { ...item('off'), disabled_at: new Date() });
+  await add('codes.local_item', { ...item('off', true), disabled_at: new Date() });
+  const reused = await add('codes.local_item', item('off'));
+
+  const change = (row: string, changes: { short_code: string }) => saveAs(db, { account: SYSTEM_ACCOUNT_ID, host: '測試電腦' }, (trx) => updateRow(trx, 'codes.local_item', { id: row, version: 1 }, changes));
+  await expect(change(reused.id, { short_code: 'old' })).rejects.toMatchObject(once);
+  await expect(change(id, { short_code: 'new' })).rejects.toMatchObject(once);
 });
 
 test.each<[string, Partial<Values<'codes.local_item'>>, string]>([

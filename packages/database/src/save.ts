@@ -35,7 +35,7 @@ export async function updateRow<Tables, Table extends keyof Tables & string>(
   trx: Transaction<Tables>, table: Table, row: { id: string; version: number }, changes: UpdateObject<Tables, Table>,
 ): Promise<number> {
   try {
-    const saved = await anyTable(trx, row).updateTable(table as 'any_table').set({ ...changes, version: row.version }).where('id', '=', row.id).returning('version').executeTakeFirst();
+    const saved = await anyTable(trx, row).updateTable(table as 'any_table').set({ ...changes, version: row.version }).where('id', '=', row.id).returning('version').executeTakeFirst(); // version-ok: 就是這裡帶上版本
     if (saved) return saved.version;
   } catch (error) {
     if ((error as { code?: unknown }).code !== CHANGED) throw error;
@@ -47,7 +47,7 @@ export async function updateRow<Tables, Table extends keyof Tables & string>(
 export async function deleteRow<Tables, Table extends keyof Tables & string>(
   trx: Transaction<Tables>, table: Table, row: { id: string; version: number },
 ): Promise<void> {
-  const deleted = await anyTable(trx, row).deleteFrom(table as 'any_table').where('id', '=', row.id).where('version', '=', row.version).returning('id').executeTakeFirst();
+  const deleted = await anyTable(trx, row).deleteFrom(table as 'any_table').where('id', '=', row.id).where('version', '=', row.version).returning('id').executeTakeFirst(); // version-ok: 就是這裡核對版本
   if (!deleted) throw new ChangedError();
 }
 
