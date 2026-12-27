@@ -12,6 +12,8 @@ docs/backlog.md〈待處理〉
 討論 ………………………… 一次問一題、附建議、和「不做」比較（discuss）
  ▼ 使用者明確同意
 docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision）
+ ▼ 做功能的：先訂子計畫書、計畫書連過去、使用者同意（D-012）
+docs/tasks/ 的規格或 docs/plans/ 的設計
  ▼ 動手做
 分支 → 草稿 PR → 檢查綠燈 → 審查 → 合併（分好幾段的，照下面〈分段的大功能怎麼分串〉）
  ▼
@@ -64,7 +66,7 @@ docs/decisions/D-xxx.md … 一條決定一個檔，索引加一行（decision�
 | 文件 | 寫法 | 什麼時候進來 | 終點 |
 |---|---|---|---|
 | `docs/roadmap.md` | 狀態板：〈現在在哪裡〉〈等觸發點〉〈已完成〉三節，由 `node tools/status-board.mjs` 從入口的狀態行產生，不手改 | 開工時在 `docs/tasks/` 或 `docs/plans/` 寫入口，再跑工具 | 做完改入口的狀態行、跑工具 |
-| `docs/tasks/`、`docs/plans/` 的入口 | 見 [tasks/README.md](tasks/README.md) | 規格寫超過一段、要交給另一個 session，或一個主題要談好幾輪 | 狀態行改成結束的值；檔不刪 |
+| `docs/tasks/`、`docs/plans/` 的入口 | 見 [tasks/README.md](tasks/README.md) | 要開始做一個功能（[D-012](decisions/D-012.md)）、規格寫超過一段、要交給另一個 session，或一個主題要談好幾輪 | 狀態行改成結束的值；檔不刪 |
 | `docs/plans/master-plan.md` | 計畫書：從現在到完工的階段、任務與過關條件；寫法見它的[〈怎麼改這份計畫〉](plans/master-plan.md#怎麼改這份計畫)。[進度儀表板](https://kuohappiness.github.io/Clinova/)由它和功能地圖產生（[D-006](decisions/D-006.md)） | 多一項或少一項要做的工作時；開 PR 之前就要有編號 | 全部過關才結束；任務不刪，不做的寫「擱置」 |
 | `docs/feature-map.md` | 功能地圖：全部的功能、狀態、排進哪個階段；〈里程碑〉由 `node tools/plan-sync.mjs` 從計畫書產生，不手改 | 談定一個功能時加一列 | 不結束；功能開工、做完時在同一個 PR 改那一列 |
 | `docs/backlog.md` | 〈待處理〉放點子、實機問題、技術債、已知的限制；〈已轉出〉放已經往下走的項目 | 有新點子、發現問題、測試延後時 | 往下走時搬到〈已轉出〉；技術債、實機問題處理完刪掉那一列 |
