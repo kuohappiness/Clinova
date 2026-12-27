@@ -5,10 +5,16 @@ import { Pool, types } from 'pg';
 export type Database = Kysely<Record<never, never>>;
 
 // 日期照資料庫給的 'YYYY-MM-DD' 原樣拿：pg 預設會轉成這台電腦時區的午夜，換了時區就差一天。
-// 編號（bigint）與數字（numeric）pg 本來就給文字，不經過會有誤差的小數。
-const TEXT = (value: string) => value;
+// 編號（bigint）與數字（numeric）pg 本來就給文字，不經過會有誤差的小數；陣列要另外指定。
+// JSON 裡的管不到：巢狀讀取時，編號與金額在 SQL 裡先轉成文字。
+const TEXT_ARRAY = types.getTypeParser(1009 as never);
+const PARSERS = new Map<number, (value: string) => unknown>([
+  [types.builtins.DATE, (value) => value],
+  [1182, TEXT_ARRAY], // date[]
+  [1231, TEXT_ARRAY], // numeric[]
+]);
 const getTypeParser = ((oid: number, format?: 'text' | 'binary') =>
-  oid === types.builtins.DATE ? TEXT : types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser;
+  PARSERS.get(oid) ?? types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser;
 
 export function openDatabase(url: string, onIdleError: (error: Error) => void): Database {
   const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 3_000, types: { getTypeParser } });

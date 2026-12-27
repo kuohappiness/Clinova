@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { migrate, openDatabase, readMigrations, saveAs, SYSTEM_ACCOUNT_ID } from '@clinova/database';
+import { asDay, migrate, openDatabase, readMigrations, saveAs, SYSTEM_ACCOUNT_ID } from '@clinova/database';
 import { startTestDatabase, type TestDatabase } from '@clinova/testing';
 import type { Insertable, Kysely } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -26,7 +26,7 @@ test('一開始只有系統用的帳號，編號是 1，由它自己建立', asy
 });
 
 test('人員與帳號存得進去；櫃台共用的帳號不用連到人員', async () => {
-  const staff = await add('accounts.staff', { name: '測試醫師', role: 'doctor', start_date: '2020-01-01', end_date: '2020-01-01' });
+  const staff = await add('accounts.staff', { name: '測試醫師', role: 'doctor', start_date: asDay('2020-01-01'), end_date: asDay('2020-01-01') });
   await add('accounts.account', { login_name: 'doctor-a', staff_id: staff.id });
   await add('accounts.account', { login_name: '櫃台' });
   const { is_system } = await db.selectFrom('accounts.account').select('is_system').where('login_name', '=', '櫃台').executeTakeFirstOrThrow();
@@ -37,7 +37,7 @@ test.each<[string, Insertable<AccountsTables['accounts.staff']>, string]>([
   ['沒有姓名', { role: 'doctor' }, 'staff_name_required'],
   ['沒有職類', { name: '甲' }, 'staff_role_required'],
   ['沒有的職類', { name: '甲', role: 'guest' as 'other' }, 'staff_role_check'],
-  ['離職早於到職', { name: '甲', role: 'nurse', start_date: '2020-01-02', end_date: '2020-01-01' }, 'staff_end_after_start'],
+  ['離職早於到職', { name: '甲', role: 'nurse', start_date: asDay('2020-01-02'), end_date: asDay('2020-01-01') }, 'staff_end_after_start'],
 ])('人員擋下：%s', async (_name, values, constraint) => {
   await expect(add('accounts.staff', values)).rejects.toMatchObject({ constraint });
 });

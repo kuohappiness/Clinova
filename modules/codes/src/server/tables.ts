@@ -1,12 +1,12 @@
 // 由 apps/server/tests/schema.test.ts 照資料庫產生，不手改。改了 migrations/ 之後更新：pnpm test apps/server/tests/schema.test.ts -u
-import type { CommonColumns } from '@clinova/database';
+import type { CommonColumns, Day } from '@clinova/database';
 import type { Generated } from 'kysely';
 
 export type CodesTables = {
   'codes.file': CommonColumns & {
     kind: 'diagnosis' | 'drug' | 'fee' | 'institution' | 'term' | 'legacy';
     title: string; // core.line
-    file_date: string | null; // core.day
+    file_date: Day | null; // core.day
     sha256: string;
     row_count: number;
   };
@@ -17,8 +17,8 @@ export type CodesTables = {
     name_zh: string | null; // core.line
     name_en: string | null; // core.line
     usable: boolean | null;
-    valid_from: string | null; // core.day
-    valid_to: string | null; // core.day
+    valid_from: Day | null; // core.day
+    valid_to: Day | null; // core.day
   };
   'codes.nhi_item': CommonColumns & {
     file_id: string;
@@ -34,8 +34,8 @@ export type CodesTables = {
     rule_section: string | null; // core.note
     note: string | null; // core.note
     details: Generated<Record<string, unknown>>;
-    valid_from: string | null; // core.day
-    valid_to: string | null; // core.day
+    valid_from: Day | null; // core.day
+    valid_to: Day | null; // core.day
   };
   'codes.institution': CommonColumns & {
     file_id: string;
@@ -44,8 +44,8 @@ export type CodesTables = {
     level: string | null; // core.line
     phone: string | null; // core.line
     address: string | null; // core.line
-    valid_from: string | null; // core.day
-    valid_to: string | null; // core.day
+    valid_from: Day | null; // core.day
+    valid_to: Day | null; // core.day
   };
   'codes.term': CommonColumns & {
     file_id: string;
@@ -53,8 +53,8 @@ export type CodesTables = {
     code: string; // core.line
     name: string; // core.line
     times_per_day: string | null; // core.amount
-    valid_from: string | null; // core.day
-    valid_to: string | null; // core.day
+    valid_from: Day | null; // core.day
+    valid_to: Day | null; // core.day
   };
   'codes.local_item': CommonColumns & {
     kind: 'drug' | 'procedure' | 'material' | 'other';

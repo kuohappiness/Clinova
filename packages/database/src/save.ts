@@ -34,6 +34,8 @@ const CHANGED = 'V0001';
 export async function updateRow<Tables, Table extends keyof Tables & string>(
   trx: Transaction<Tables>, table: Table, row: { id: string; version: number }, changes: Updateable<Tables[Table]>,
 ): Promise<number> {
+  // Kysely 會略過 undefined 的欄位，資料庫就看不出沒帶版本，會蓋掉別人先存的。
+  if (!Number.isInteger(row.version)) throw new TypeError('修改要帶著讀到的版本');
   // 每張表都有 id 與 version，但從泛型的 Tables 看不出來：借一張假想的表 any_table 的型別，實際跑的是 table。
   const rows = trx as unknown as Kysely<{ any_table: { id: string; version: number } }>;
   try {

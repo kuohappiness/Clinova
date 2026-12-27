@@ -29,6 +29,7 @@ export function readMigrations(root: string): Migration[] {
     const previous = found[index - 1];
     if (previous?.number === migration.number) throw new Error(`升級檔的流水號重複：${previous.file}、${migration.file}`);
   });
+  if (!found.length) throw new Error('一個升級檔都沒讀到：程式的資料夾不完整');
   return found;
 }
 
@@ -61,15 +62,20 @@ export async function migrate(url: string, migrations: Migration[]): Promise<str
       create schema if not exists core;
       create table if not exists core.migration (number int primary key, name text not null, sha256 text not null, ran_at timestamptz not null default now())`);
     const pending = findPending((await client.query<Ran>('select number, name, sha256 from core.migration order by number')).rows, migrations);
+    // 別的程式鎖著要改的表時不無限等下去；時區固定，每一台跑出來才會一樣。
+    await client.query("select set_config('lock_timeout', '60s', true), set_config('TimeZone', 'Asia/Taipei', true)");
     await client.query("select set_config('clinova.account', $1, true), set_config('clinova.host', $2, true)", [SYSTEM_ACCOUNT_ID, hostname()]);
-    const transaction = await transactionId(client);
     for (const migration of pending) {
       try {
-        await client.query(migration.sql);
+        // 用 execute 跑，檔裡寫了 commit、rollback 這類會當場被資料庫拒絕，不會存進一半。
+        // 可以延後的限制在每個檔前後都立刻檢查：不然要到最後 commit 才失敗，說不出是哪一個檔。
+        await client.query('set constraints all immediate');
+        await client.query("select set_config('clinova.migration', $1, true)", [migration.sql]);
+        await client.query("do $$ begin execute current_setting('clinova.migration'); end $$");
+        await client.query('set constraints all immediate');
       } catch (error) {
         throw new Error(`資料庫升級失敗，全部退回：${migration.file}${describe(error as DatabaseError, migration.sql)}`);
       }
-      if (await transactionId(client) !== transaction) throw new Error(`升級檔裡不能有 begin、commit、rollback：${migration.file}`);
       await client.query('insert into core.migration (number, name, sha256) values ($1, $2, $3)', [migration.number, migration.name, migration.sha256]);
     }
     await client.query('commit');
@@ -96,13 +102,11 @@ function findPending(ran: Ran[], migrations: Migration[]): Migration[] {
   return pending;
 }
 
-const transactionId = async (client: Client): Promise<string> => (await client.query('select pg_current_xact_id()::text as id')).rows[0].id;
-
-type DatabaseError = Error & { code?: string; schema?: string; table?: string; column?: string; constraint?: string; position?: string };
+type DatabaseError = Error & { code?: string; schema?: string; table?: string; column?: string; constraint?: string; internalPosition?: string };
 
 /** 原文可能帶著資料的內容，只留代碼、位置與名稱；語法錯誤、名稱找不到這類（42 開頭）只講 SQL 本身，才附上原文。 */
-function describe({ code, schema, table, column, constraint, position, message }: DatabaseError, sql: string): string {
-  const line = position ? ` 第 ${sql.slice(0, Number(position)).split('\n').length} 行` : '';
+function describe({ code, schema, table, column, constraint, internalPosition, message }: DatabaseError, sql: string): string {
+  const line = internalPosition ? ` 第 ${sql.slice(0, Number(internalPosition)).split('\n').length} 行` : '';
   const where = [schema && table && `${schema}.${table}`, column, constraint, code?.startsWith('42') && message].filter(Boolean);
   return `${line}（${[code ?? '連線中斷', ...where].join('，')}）`;
 }

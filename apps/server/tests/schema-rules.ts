@@ -23,7 +23,7 @@ const COMMON = {
 /** 資料庫的型別對到程式的型別；沒列的不准用：numeric 與 date 沒有範圍，浮點數有誤差，沒有時區的時間說不清是幾點。 */
 const TYPES: Record<string, string> = {
   bigint: 'string', integer: 'number', boolean: 'boolean', text: 'string', jsonb: 'Record<string, unknown>',
-  'timestamp with time zone': 'Date', 'core.line': 'string', 'core.note': 'string', 'core.amount': 'string', 'core.day': 'string',
+  'timestamp with time zone': 'Date', 'core.line': 'string', 'core.note': 'string', 'core.amount': 'string', 'core.day': 'Day',
 };
 
 interface Column { schema: string; table: string; name: string; type: string; notNull: boolean; default: string | null; identity: boolean; choices: string[] | null }
@@ -119,7 +119,7 @@ export async function tableTypes(client: Client): Promise<Map<string, string>> {
     const body = `export type ${pascal(schema)}Tables = {\n${tables.join('')}};\n`;
     return [schema, [
       '// 由 apps/server/tests/schema.test.ts 照資料庫產生，不手改。改了 migrations/ 之後更新：pnpm test apps/server/tests/schema.test.ts -u\n',
-      "import type { CommonColumns } from '@clinova/database';\n",
+      `import type { CommonColumns${/: (?:Generated<)?Day/.test(body) ? ', Day' : ''} } from '@clinova/database';\n`,
       body.includes('Generated<') ? "import type { Generated } from 'kysely';\n" : '',
       `\n${body}`,
     ].join('')] as const;

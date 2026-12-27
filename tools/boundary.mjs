@@ -73,23 +73,25 @@ export function importsOf(path, text) {
 }
 
 const schemaOf = (folder) => folder.replaceAll('-', '_');
-const FILE_NAME = '(?:[cm]?[jt]sx?|json|sql|css|html|md)\\b';
+const FILE_NAME = '(?:[cm]?[jt]sx?|json|sql|css|html|md|csv|txt|svg|png|pdf)\\b';
 /** Kysely 分開給 schema 與表名的寫法。 */
 const SCHEMA_CALLS = new Set(['withSchema', 'id', 'table', 'ref', 'createSchema']);
 
-/** 程式的字串裡用到哪些別人的 schema：[{ schema, line }]。schemas 是別的模組的。後面接副檔名的是檔名，不算。 */
+/** 程式的字串裡用到哪些別人的 schema：[{ schema, line }]。schemas 是別的模組的。網址與路徑（前面是 /）、檔名不算。 */
 export function schemasInCode(path, text, schemas) {
   const found = [];
   if (!schemas.length) return found;
-  const mention = new RegExp(`(?<![\\w.])(${schemas.join('|')})"?\\s*\\.(?!\\s*${FILE_NAME})\\s*(?:["\\w*]|$)`, 'gi');
+  const mention = new RegExp(`(?<![\\w./])(${schemas.join('|')})"?\\s*\\.(?!\\s*${FILE_NAME})\\s*(?:["\\w*]|$)`, 'gi');
   const look = (value, node) => { for (const [, schema] of value.matchAll(mention)) found.push({ schema: schema.toLowerCase(), line: lineAt(text, node.start) }); };
+  // 沒有變數的樣板字串、加了 as 的字串，和直接寫字串一樣。
+  const textOf = (node) => (node?.type === 'TSAsExpression' ? textOf(node.expression) : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : node?.value);
   const visit = (node) => {
     if (Array.isArray(node)) return node.forEach(visit);
     if (!node || typeof node !== 'object') return undefined;
     if (node.type === 'Literal' && typeof node.value === 'string') look(node.value, node);
     if (node.type === 'TemplateElement') look(node.value.cooked ?? node.value.raw, node);
-    if (node.type === 'CallExpression' && SCHEMA_CALLS.has(node.callee.property?.name)) {
-      for (const { type, value, start } of node.arguments) if (type === 'Literal' && schemas.includes(value)) found.push({ schema: value, line: lineAt(text, start) });
+    if (node.type === 'CallExpression' && SCHEMA_CALLS.has(node.callee.property?.name ?? textOf(node.callee.property))) {
+      for (const argument of node.arguments) if (schemas.includes(textOf(argument))) found.push({ schema: textOf(argument), line: lineAt(text, argument.start) });
     }
     return Object.values(node).forEach(visit);
   };
@@ -115,6 +117,12 @@ export function sqlProblems(text, { own, schemas }) {
       if (match[2].replaceAll('"', '').toLowerCase() !== own || (!isSchema && !match[3])) add(`${match[1].toLowerCase()} 要建在自己的 schema：${own}`, match);
     }
   }
+  if (own) {
+    const shared = /\b(?:(?:alter|drop)\s+\w+\s+(?:if\s+exists\s+)?|delete\s+from\s+|update\s+|insert\s+into\s+|truncate\s+(?:table\s+)?)"?core"?\s*\./gi;
+    for (const match of sql.matchAll(shared)) add('不能改共用的 core', match);
+  }
+  // 全部的升級檔共用一條連線：設定會帶到後面的檔，一次跑完和分幾次跑的結果就不一樣。
+  for (const match of sql.matchAll(/(?:^|;)\s*set\s+(?!constraints\b)/gi)) add('升級檔不改連線的設定（set）', match);
   for (const match of sql.matchAll(/\bsearch_path\b/gi)) add('不改 search_path：表名前面直接寫 schema', match);
   return found;
 }
@@ -172,7 +180,9 @@ export function checkBoundaries(root) {
       for (const { schema, line } of schemasInCode(path, readFileSync(path, 'utf8'), schemas)) problems.push(`${file}:${line}  用到別的模組的資料表：${schema}。要它的資料就用它的正門`);
     }
     for (const path of filesIn(self.dir, SQL)) {
-      if (!isSource(insideOf(self, path))) continue;
+      const inside = insideOf(self, path);
+      if (!isSource(inside)) continue;
+      if (!/^migrations\/[^/]+$/.test(inside) || !(own || self.folder === 'database')) problems.push(`${relative(root, path).split(sep).join('/')}  這裡的 .sql 不會跑：放在模組或 packages/database 的 migrations/`);
       for (const { problem, line } of sqlProblems(readFileSync(path, 'utf8'), { own, schemas })) problems.push(`${relative(root, path).split(sep).join('/')}:${line}  ${problem}`);
     }
   }

@@ -1,5 +1,14 @@
 import type { ColumnType, GeneratedAlways } from 'kysely';
 
+declare const DAY: unique symbol;
+/** 西元日期 'YYYY-MM-DD'。只能用 asDay 做：資料庫會把 '890101' 當成 1989 年、把帶時間的截掉，看不出寫錯。 */
+export type Day = string & { [DAY]: true };
+
+export function asDay(text: string): Day {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new RangeError('日期要寫成 YYYY-MM-DD');
+  return text as Day;
+}
+
 /** 待確認，一欄一項：原本的內容、原因、處理完的時間（沒有就是還沒處理）。 */
 export type Review = Record<string, { raw: unknown; reason: string; resolved_at?: string }>;
 

@@ -3,14 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { startTestDatabase, type TestDatabase } from '@clinova/testing';
 import { type Kysely, sql } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { ChangedError, type CommonColumns, migrate, openDatabase, readMigrations, type Review, saveAs, SYSTEM_ACCOUNT_ID, updateRow } from '../src/index.ts';
+import { asDay, ChangedError, type Day, type CommonColumns, migrate, openDatabase, readMigrations, type Review, saveAs, SYSTEM_ACCOUNT_ID, updateRow } from '../src/index.ts';
 
 type Tables = {
-  'accounts.staff': CommonColumns & { name: string | null; role: string | null; national_id: string | null; start_date: string | null; end_date: string | null };
+  'accounts.staff': CommonColumns & { name: string | null; role: string | null; national_id: string | null; start_date: Day | null; end_date: Day | null };
   'accounts.account': CommonColumns & { login_name: string };
 };
 const SYSTEM = { account: SYSTEM_ACCOUNT_ID, host: '測試電腦' };
-const STAFF: Record<'name' | 'role' | 'national_id' | 'start_date' | 'end_date', string | null> = { name: '測試醫師', role: 'doctor', national_id: null, start_date: null, end_date: null };
+const STAFF: Record<'name' | 'role' | 'national_id', string | null> & Record<'start_date' | 'end_date', Day | null> = { name: '測試醫師', role: 'doctor', national_id: null, start_date: null, end_date: null };
 
 let database: TestDatabase;
 let db: Kysely<Tables>;
@@ -88,6 +88,21 @@ test('已經被刪掉的也算有人改過；其他的錯誤不會被當成有�
   await expect(saveAs(db, SYSTEM, (trx) => updateRow(trx, 'accounts.staff', row, { name: '改名' }))).rejects.toBeInstanceOf(ChangedError);
 });
 
+test('沒有帶版本：不存，不會蓋掉先存的', async () => {
+  const row = await add();
+  for (const version of [undefined, null, '1', Number.NaN]) await expect(saveAs(db, SYSTEM, (trx) => updateRow(trx, 'accounts.staff', { id: row.id, version: version as number }, { name: '後存的' }))).rejects.toThrow('版本');
+  expect(await read(row.id)).toEqual(row);
+});
+
+test('待確認的項目不能拿掉；可以加、可以標處理完、重新轉入時可以換原本的內容', async () => {
+  const end_date = { raw: '不明', reason: '看不懂' };
+  const row = await add({ imported: true, review: { end_date } });
+  const change = async (review: Review | null) => saveAs(db, SYSTEM, async (trx) => updateRow(trx, 'accounts.staff', await read(row.id), { review }));
+  for (const review of [null, { role: end_date }]) await expect(change(review)).rejects.toMatchObject({ code: '23514', column: 'review' });
+  await change({ end_date: { ...end_date, raw: '民國' }, role: end_date });
+  await change({ end_date: { ...end_date, resolved_at: '2026-12-27T09:00:00+08:00' }, role: end_date });
+});
+
 test('只改指定的那一筆', async () => {
   const [one, two] = [await add(), await add()];
   await saveAs(db, SYSTEM, (trx) => updateRow(trx, 'accounts.staff', one, { name: '只改我' }));
@@ -138,6 +153,7 @@ test.each<[string, unknown]>([
   ['沒有原本的內容', { name: { reason: '看不懂' } }],
   ['沒有原因', { name: { raw: 'x' } }],
   ['原因是空白', { name: { raw: 'x', reason: ' ' } }],
+  ['原因是全形空白', { name: { raw: 'x', reason: '　' } }],
   ['原因不是文字', { name: { raw: 'x', reason: 1 } }],
   ['多寫的欄名', { name: { ...NAME, resolvedAt: '2026-12-27T09:00:00Z' } }],
   ['處理完的時間是空的', { name: { ...NAME, resolved_at: null } }],
@@ -174,7 +190,16 @@ test('數字：照原本的小數存；負的、不是數字的、無限大的�
 });
 
 test('日期：原樣拿回來，不受時區影響；超出 1850 到 2999 年、不存在的報錯', async () => {
-  for (const value of ['1850-01-01', '1926-12-25', '2999-12-31']) expect((await add({ start_date: value })).start_date).toBe(value);
-  for (const value of ['1849-12-31', '3000-01-01', 'infinity', '-infinity']) await expect(add({ start_date: value }), value).rejects.toMatchObject({ code: '23514' });
-  await expect(add({ start_date: '2026-02-30' })).rejects.toMatchObject({ code: '22008' });
+  for (const value of ['1850-01-01', '1926-12-25', '2999-12-31']) expect((await add({ start_date: asDay(value) })).start_date).toBe(value);
+  for (const value of ['1849-12-31', '3000-01-01', 'infinity', '-infinity']) await expect(add({ start_date: value as Day }), value).rejects.toMatchObject({ code: '23514' });
+  await expect(add({ start_date: asDay('2026-02-30') })).rejects.toMatchObject({ code: '22008' });
+});
+
+test('資料庫會猜的日期寫法，程式這邊先擋', () => {
+  for (const value of ['890101', '0890101', '2026-12-26T16:30:00.000Z', '01/02/2026', 'today', '2026-1-2', '2026-01-02\n', '']) expect(() => asDay(value), value).toThrow('YYYY-MM-DD');
+});
+
+test('陣列裡的日期與數字也原樣拿', async () => {
+  const { rows } = await sql`select array['2026-01-01'::core.day::date, null] as days, array[123456789012.12345678] as amounts`.execute(db);
+  expect(rows).toEqual([{ days: ['2026-01-01', null], amounts: ['123456789012.12345678'] }]);
 });

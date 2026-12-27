@@ -35,5 +35,8 @@ modules/<名稱>/
 - **schema 和資料夾同名**（`-` 換成 `_`）。每張表自己寫 `id`，建好後呼叫 `core.add_common_columns('schema.表')` 加上共同的欄位；文字、數字、日期用 `core.line`、`core.note`、`core.amount`、`core.day`。
 - **只有轉入可以空白的欄位**：`check (欄位 is not null or core.may_be_missing(imported, review, '欄位'))`。
 - **程式的型別**：改完表跑 `pnpm test apps/server/tests/schema.test.ts -u`，重新產生 `src/server/tables.ts`。
-- **存檔**：都包在 `saveAs(db, { account, host }, …)` 裡，資料庫才知道是誰、哪台電腦；修改用 `updateRow`，帶著讀到的版本，有人先改過就丟 `ChangedError`。
+- **日期**：用 `asDay('2026-12-27')` 做，寫法不對當場丟錯；資料庫自己會把 `890101` 猜成 1989 年。巢狀讀取（`jsonArrayFrom` 這類）時，編號與金額先在 SQL 裡轉成文字。
+- **存檔**：都包在 `saveAs(db, { account, host }, …)` 裡，資料庫才知道是誰、哪台電腦；修改用 `updateRow`，帶著讀到的版本，有人先改過就丟 `ChangedError`。不直接用 `updateTable`：漏了版本會蓋掉別人的。
+- 升級檔裡不寫 `commit`、`set`；可以延後的限制，要延後時自己寫 `set constraints all deferred`。模組拿掉了，它的升級檔也不刪。
+- 事件、權限這類名稱寫成 `patients:changed`，不用句點，才不會被當成資料表擋下。
 - 新的模組要先排進 `apps/server/tests/schema-rules.ts` 的 `ORDER`。

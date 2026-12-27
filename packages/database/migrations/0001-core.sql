@@ -32,7 +32,7 @@ begin
   if jsonb_typeof(review) <> 'object' or review = '{}' then return false; end if;
   for item in select value from jsonb_each(review) loop
     if jsonb_typeof(item) <> 'object' or not item ? 'raw' or item - array['raw', 'reason', 'resolved_at'] <> '{}' then return false; end if;
-    if jsonb_typeof(item -> 'reason') is distinct from 'string' or btrim(item ->> 'reason') = '' then return false; end if;
+    if jsonb_typeof(item -> 'reason') is distinct from 'string' or not pg_input_is_valid(item ->> 'reason', 'core.note') then return false; end if;
     -- 一定要寫時區，結果才不會跟著連線的設定變。
     if item ? 'resolved_at' and (jsonb_typeof(item -> 'resolved_at') <> 'string'
       or item ->> 'resolved_at' !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$'
@@ -72,6 +72,10 @@ begin
     end if;
     if new.imported is distinct from old.imported then
       raise exception '是不是轉入的，存進去就不能改' using errcode = 'check_violation', schema = tg_table_schema, table = tg_table_name, column = 'imported';
+    end if;
+    -- 處理完也不刪，才查得到原本是什麼；重新轉入時原本的內容可以換成新的。
+    if exists (select from jsonb_object_keys(coalesce(old.review, '{}')) as key where not coalesce(new.review, '{}') ? key) then
+      raise exception '待確認的項目不能拿掉，處理完寫上時間' using errcode = 'check_violation', schema = tg_table_schema, table = tg_table_name, column = 'review';
     end if;
     new.version := old.version + 1;
     new.created_at := old.created_at;

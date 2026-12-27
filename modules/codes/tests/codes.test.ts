@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { migrate, openDatabase, readMigrations, saveAs, SYSTEM_ACCOUNT_ID } from '@clinova/database';
+import { asDay, migrate, openDatabase, readMigrations, saveAs, SYSTEM_ACCOUNT_ID } from '@clinova/database';
 import { startTestDatabase, type TestDatabase } from '@clinova/testing';
 import type { Insertable, Kysely } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -54,10 +54,10 @@ test.each(Object.entries(PERIODIC))('%s：同一個代碼的期間不能重疊�
 
 test('同一個代碼前後兩段不同的價格：用就診那天查得到當時的那一個', async () => {
   const drug = { ...PERIODIC['codes.nhi_item']('PRICE') };
-  await add('codes.nhi_item', { ...drug, price: '5.30', valid_to: '2025-03-31' });
-  await add('codes.nhi_item', { ...drug, price: '4.98', valid_from: '2025-04-01', valid_to: '2026-06-30' });
-  await add('codes.nhi_item', { ...drug, price: null, valid_from: '2026-08-01' });
-  const on = async (day: string) => (await db.selectFrom('codes.nhi_item').select('price').where('code', '=', 'PRICE')
+  await add('codes.nhi_item', { ...drug, price: '5.30', valid_to: asDay('2025-03-31') });
+  await add('codes.nhi_item', { ...drug, price: '4.98', valid_from: asDay('2025-04-01'), valid_to: asDay('2026-06-30') });
+  await add('codes.nhi_item', { ...drug, price: null, valid_from: asDay('2026-08-01') });
+  const on = async (text: string, day = asDay(text)) => (await db.selectFrom('codes.nhi_item').select('price').where('code', '=', 'PRICE')
     .where((where) => where.or([where('valid_from', 'is', null), where('valid_from', '<=', day)]))
     .where((where) => where.or([where('valid_to', 'is', null), where('valid_to', '>=', day)])).execute()).map(({ price }) => price);
   expect([await on('1999-01-01'), await on('2025-03-31'), await on('2025-04-01'), await on('2026-06-30'), await on('2026-07-15'), await on('2026-08-01')])
