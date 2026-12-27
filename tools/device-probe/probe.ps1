@@ -367,8 +367,8 @@ function Read-PrintAnswers($Watch, [int]$Pages) {
   $answers.Complete = Read-YesNo "$Pages 張都有印、內容沒有被切掉，也沒有亂碼嗎？"
   $answers.Clear = Read-YesNo '每一行字都看得清楚嗎（包括最下面的小字）？'
   $answers.Aligned = Read-YesNo '表格右邊的直線有對齊嗎？'
-  $eudc = Read-Choice '處方藥單「造字測試」那一行的 [ ] 裡面是：1 字，2 方框，3 空白，4 其他符號' @('1', '2', '3', '4')
-  $answers.Eudc = @{ '1' = '印出字'; '2' = '方框'; '3' = '空白'; '4' = '其他符號' }[$eudc]
+  $eudc = Read-Choice '處方藥單「造字測試」那一行的 [ ] 裡面是：1 字，2 方框，3 空白，4 別的圖案（例如放大鏡、打勾）' @('1', '2', '3', '4')
+  $answers.Eudc = @{ '1' = '印出字'; '2' = '方框'; '3' = '空白'; '4' = '別的圖案' }[$eudc]
   $answers.FastEnough = Read-YesNo '這個速度可以接受嗎？'
   return $answers
 }

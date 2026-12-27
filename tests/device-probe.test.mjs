@@ -66,6 +66,50 @@ if ($Step -eq 'prepare') {
 }
 
 . (Join-Path $Tool 'probe.ps1')
+
+if ($Step -eq 'unit') {
+  function Assert-Equal($Actual, $Expected) { if ("$Actual" -cne "$Expected") { throw "預期「$Expected」，實際「$Actual」" } }
+
+  # 每一題答不好都要不通過，並寫出是哪一題。
+  $good = @{ Printed = $true; Seconds = 2; Dialog = $false; RightPrinter = $true; Complete = $true; Clear = $true; Aligned = $true; FastEnough = $true; Eudc = '方框' }
+  $tail = '（按下到開始印約 2.0 秒；造字：方框）'
+  Assert-Equal (Get-PrintVerdict $good) "通過$tail"
+  Assert-Equal (Get-PrintVerdict @{ Printed = $false; Seconds = 60 }) '不通過：沒有印出來'
+  foreach ($case in @(@('Dialog', '有跳出視窗'), @('RightPrinter', '從別台印表機印出來'), @('Complete', '張數或內容不完整'), @('Clear', '字看不清楚'), @('Aligned', '表格沒對齊'), @('FastEnough', '太慢'))) {
+    $bad = $good.Clone()
+    $bad[$case[0]] = -not $bad[$case[0]]
+    Assert-Equal (Get-PrintVerdict $bad) ('不通過：' + $case[1] + $tail)
+  }
+
+  Assert-Equal (Protect-Text '\\SERVER\Laser') '（網路）\Laser'
+  Assert-Equal (Protect-Text 'Laser at 192.0.2.7') 'Laser at （位址）'
+  Assert-Equal (Protect-Text ($env:COMPUTERNAME + ' ' + $env:USERNAME)) '（已隱去） （已隱去）'
+
+  # 名稱不對的資料夾不刪。
+  $keep = Join-Path $Work 'keep'
+  [void](New-Item -ItemType Directory -Path $keep)
+  $refused = $false
+  try { Stop-ProbeBrowser $keep } catch { $refused = $true }
+  Assert-Equal $refused $true
+  Assert-Equal (Test-Path -LiteralPath $keep) $true
+
+  # 小伺服器：少了那段隨機的路徑、名單以外的檔、別台電腦連的位址都拿不到東西。
+  $server = Start-ProbeServer
+  Assert-Equal $server.Listener.LocalEndpoint.Address '127.0.0.1'
+  $port = $server.Listener.LocalEndpoint.Port
+  foreach ($case in @(@('/print.html', '404'), @("/$($server.Room)/probe.ps1", '404'), @("/$($server.Room)/print.html", '200'))) {
+    $client = New-Object Net.Sockets.TcpClient '127.0.0.1', $port
+    $bytes = [Text.Encoding]::ASCII.GetBytes("GET $($case[0]) HTTP/1.1" + [char]13 + [char]10 + [char]13 + [char]10)
+    $client.GetStream().Write($bytes, 0, $bytes.Length)
+    [void](Wait-PageResult $server 1)
+    $reply = (New-Object IO.StreamReader $client.GetStream()).ReadLine()
+    Assert-Equal $reply.Split(' ')[1] $case[1]
+    $client.Close()
+  }
+  $server.Listener.Stop()
+  exit 0
+}
+
 $script:ResultPath = Join-Path $Work 'result.txt'
 $script:Printed = New-Object System.Collections.Queue
 foreach ($name in @('direct', 'chrome', 'edge')) { $script:Printed.Enqueue($name) }
@@ -153,7 +197,6 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
   const result = readFileSync(join(work, 'result.txt'), 'utf8');
   t.diagnostic(`${ran.output}\n${readdirSync(work).join(' ')}`);
 
-  t.diagnostic(`PDF ${readFileSync(join(work, 'direct.pdf')).toString('base64')} ${readFileSync(join(work, 'chrome.pdf')).toString('base64')} END`);
   // 列印：從選的那一台印出來（不是預設的那一台），各是一份 3 頁的 PDF。
   for (const label of ['直接送印表機', 'Chrome 列印', 'Edge 列印']) assert.match(result, new RegExp(`${label}：通過（按下到開始印約 [\\d.]+ 秒；造字：方框）\\r?\\n`), label);
   assert.match(result, /點陣式快速列印：跳過/);
@@ -184,6 +227,14 @@ test('在 Windows 上整套跑一次：三種列印、快速列印與兩種瀏�
   // 結果不帶電腦名稱與登入帳號；暫存的瀏覽器設定都刪了。
   for (const secret of [process.env.COMPUTERNAME, process.env.USERNAME]) assert.ok(!result.includes(secret));
   assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith('clinova-probe-')), []);
+});
+
+test('判斷結果、隱去資訊、拒絕刪錯資料夾與小伺服器', { skip: !onWindowsCi && '只在 Windows 的 CI 上跑', timeout: 120_000 }, async (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'device-probe-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  writeFileSync(join(work, 'e2e.ps1'), `\ufeff${E2E}`);
+  const ran = await powershell(work, ['-Step', 'unit']);
+  assert.equal(ran.code, 0, ran.output);
 });
 
 test('沒有元件時回報「沒有」，不開瀏覽器；雙擊用的 start.cmd 跑得起來', { skip: !onWindowsCi && '只在 Windows 的 CI 上跑', timeout: 120_000 }, (t) => {
